@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="session" content="SESSIONID">
+<title>BillFlow 1.4.9 · Purchase review</title>
+<link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script>
+</head>
+<body>
+<svg width="0" height="0" class="symbols" aria-hidden="true"><defs>
+<symbol id="sheet" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M10 9v11"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+<symbol id="scan" viewBox="0 0 24 24"><path d="M3 8V4h5m8 0h5v4m0 8v4h-5m-8 0H3v-4M3 12h18"/></symbol>
+<symbol id="menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+</defs></svg>
+<header><button id="navToggle" aria-label="Collapse sidebar" aria-expanded="true" aria-controls="layout" title="Collapse sidebar"><svg><use href="#menu"/></svg></button>
+<div class="logo"><svg viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#00a182"/><path d="M9 7h14v18l-3.5-2-3.5 2-3.5-2L9 25z" fill="white"/><path d="M12 12h8m-8 4h6" stroke="#00846d" stroke-width="2"/></svg>BillFlow</div>
+<span class="section">Purchase review · 1.4.9</span><div class="fill"></div>
+<span class="local" id="health">Starting…</span><button id="master"><svg><use href="#sheet"/></svg><span id="masterName">Product master</span></button>
+<input hidden id="book" type="file" accept=".xlsx,.xls,.csv">
+</header>
+<div class="layout" id="layout">
+<aside>
+<div class="group"><strong>Invoice queue</strong><span class="badge" id="count">0</span></div>
+<div class="engineBox">
+<label>OCR engine<select id="engine" autocomplete="off">
+<option value="local">Local · Tesseract</option>
+<option value="openai">GPT-6.1 Terra · Paid</option>
+</select></label>
+<p class="fine" id="engineNote"></p>
+</div>
+<input id="files" type="file" hidden multiple accept=".jpg,.jpeg,.webp,.png">
+<button class="wide primary" id="add"><svg><use href="#plus"/></svg>Add photos</button>
+<button class="wide" id="run" disabled><svg><use href="#scan"/></svg>Scan queue</button>
+<div class="tools">
+<input id="referenceFile" type="file" hidden accept=".csv">
+<button class="wide" id="checkRef"><svg><use href="#sheet"/></svg>Check 34-column CSV</button>
+</div>
+<input type="file" hidden id="priorReview" accept=".csv">
+<button id="convertReview" class="wide">Review → PharmaBytes CSV</button>
+<button id="manageMemory" class="wide">Saved corrections</button><div id="queue"></div>
+<div class="foot"><button class="wide" id="summary" disabled><svg><use href="#down"/></svg>Save summary</button>
+<p>Summary excludes file names, invoice values and master data.</p></div>
+</aside>
+<main>
+<div role="status" id="message" hidden></div>
+<div id="home">
+<small>LOCAL WORKSPACE</small>
+<h1>Review supplier invoices</h1>
+<p>Extract printed items, check the figures and compare products with your master.</p>
+<div id="drop">
+<svg viewBox="0 0 180 126" class="art" aria-hidden="true">
+<rect x="12" y="32" width="156" height="76" rx="15" fill="#d8eee6"/>
+<g transform="rotate(-11 90 65)"><rect x="52" y="12" width="74" height="94" rx="6" fill="#85c7b7"/></g>
+<rect x="62" y="13" width="72" height="99" rx="6" fill="white" stroke="#7faca1" stroke-width="1.5"/>
+<path d="M73 29h28m-28 8h46M73 60h46m-46 9h46M73 78h46m-24 14h24" stroke="#adcac6" stroke-width="4" stroke-linecap="round"/>
+<path d="M37 51h116" stroke="#008468" stroke-width="3" stroke-linecap="round"/>
+<circle cx="132" cy="93" r="18" fill="#007b66"/><path d="M125 93l5 5 9-10" stroke="white" stroke-width="3" fill="none" stroke-linecap="round"/>
+</svg>
+<h2>Drop supplier photos here</h2>
+<p>JPG, PNG or WebP · Up to 40 MB each</p>
+<button class="primary" id="choose">Choose photos</button>
+</div>
+<div class="samples">
+<div><strong>Try a sample</strong><p>Samples always use local OCR.</p></div>
+<button id="demo20">20 items ↗</button><button id="demo40">40 items ↗</button>
+</div>
+<p class="fine">Review supplier bills, purchase printouts or purchase screen images. Each image is a separate record.</p>
+</div>
+<div id="document" hidden>
+<div class="bar"><div class="fill"><small id="eyebrow"></small><h2 id="filename"></h2></div>
+<input type="file" id="recheckFile" accept=".csv" hidden>
+<button id="recheck" title="Check the selected photo against its original unedited BillFlow review on this computer">Recheck saved scan</button>
+<button id="remove" title="Remove from queue only">Remove</button>
+<button id="scanOne" class="primary">Scan invoice</button></div>
+<div id="waiting" class="panel"><p id="status"></p><img id="preview" alt="Selected supplier invoice"></div>
+<div id="review" hidden>
+<p class="fine" id="comparison" role="status"></p>
+<div class="bar"><span id="metrics"></span><div class="fill"></div>
+<button id="remember">Remember corrections</button><button id="openPage">Full photo</button><button id="rotate">Rotate 90° &amp; rescan</button><button id="csv"><svg><use href="#down"/></svg>Review CSV</button>
+<button class="primary" id="pharmabytes"><svg><use href="#down"/></svg>PharmaBytes CSV</button></div>
+<div class="panel meta">
+<label>Supplier<input id="company" autocomplete="off" placeholder="Company name"></label>
+<label>Invoice no.<input id="invoice" autocomplete="off" placeholder="As printed"></label>
+<label>Bill date<input id="billDate" autocomplete="off" placeholder="DD/MM/YYYY" maxlength="24"></label>
+<label>Purchase date<input id="purchaseDate" autocomplete="off" placeholder="DD-MM-YYYY" maxlength="24"></label>
+<label>Invoice month<input id="month" autocomplete="off" placeholder="MM-YYYY"></label>
+<p class="fine">The draft uses the purchase date. Invoice month follows the bill date. Review expiry as MM-YY. PharmaBytes column J uses 01-MM-YYYY.</p>
+</div>
+<details class="panel account" id="totalsPanel">
+<summary><span>Bill details &amp; totals</span><span id="balanceLine" aria-live="polite"></span></summary>
+<div class="billInputs" id="detailFields"></div>
+<div class="billInputs" id="footerFields"></div>
+<p class="fine">Check the printed amounts. Use 0 for confirmed zeroes. Enter any other net charges or credits with their sign. Blank other charges count as zero.</p>
+<div class="numbers" id="balanceNumbers"></div>
+<div class="problems" id="balanceWarnings" role="status"></div>
+</details>
+<div class="panel source">
+<div class="bar"><strong id="selected">Source for selected row</strong><div class="fill"></div><button id="zoom">Zoom</button><button id="prev">↑ Previous</button><button id="next">Next ↓</button><button id="addToMaster" class="primary" hidden>Add to master</button></div>
+<div class="strip"><canvas id="band" role="img" aria-label="Source photo for the selected invoice row"></canvas></div>
+<div id="learned" class="bar" hidden></div><div id="alerts"></div>
+<details id="referenceFields">
+<summary>PharmaBytes fields for selected line</summary>
+<p class="fine">Use these only when confirmed by the source. T20 must use each line number once.</p>
+<div class="cols">
+<label>T15<select id="repeatRate"><option value="0">Zero</option><option value="1">Repeat purchase rate</option></select></label>
+<label>T20 · Original line number<input id="sourceOrder" inputmode="numeric" autocomplete="off" maxlength="3"></label>
+</div>
+</details>
+</div>
+<div class="bar"><strong>Line items</strong><span id="issues" class="badge"></span><div class="fill"></div>
+<button id="flag">Next flagged row</button><button id="insert">+ Add row</button><button id="delete">Remove row</button></div>
+<div class="grid"><table id="table"><thead></thead><tbody></tbody></table></div>
+<details class="panel account" id="layoutPanel">
+<summary>Source headings and original readings</summary>
+<p class="fine" id="method"></p>
+<div class="grid"><table id="mapTable"><thead><tr><th>Heading</th><th>Review field</th><th>Pixels</th><th>Original OCR</th><th>Matched cloud reading</th><th>Current value</th></tr></thead><tbody></tbody></table></div>
+</details>
+<p class="fine">Amber cells need attention. Use Tab to move through fields. Exported rows stay marked for review. The CSV is for checking, not direct posting to PharmaBytes.</p>
+</div></div>
+</main>
+</div>
+<dialog id="addMasterDialog">
+<div class="bar"><h2 class="fill" id="masterAddTitle">Add product to this session's master</h2><button id="cancelMasterAdd">Cancel</button></div>
+<p id="masterAddPrompt">Confirm the catalog details against the invoice or trusted product source. This does not change the supplier row or uploaded master file; the addition lasts until BillFlow stops.</p>
+<div class="cols">
+<label>Product name *<input id="newMasterName" maxlength="250" autocomplete="off"></label>
+<label>Master product code *<input id="newMasterCode" maxlength="250" autocomplete="off" placeholder="Enter confirmed master code"></label>
+<label>Pack *<input id="newMasterPack" maxlength="250" autocomplete="off"></label>
+<label>HSN<input id="newMasterHsn" maxlength="250" autocomplete="off"></label>
+<label id="newMasterBatchLabel" hidden>Batch *<input id="newMasterBatch" maxlength="250" autocomplete="off"></label>
+</div>
+<p id="masterAddStatus" role="status"></p>
+<button id="saveMasterEntry" class="primary">Confirm and add</button>
+</dialog>
+<dialog id="memoryDialog">
+<div class="bar"><h2 id="memoryTitle" class="fill"></h2><button id="closeMemory">Close</button></div>
+<p id="memoryNote" role="status"></p>
+<div id="memoryRows"></div>
+<button id="saveMemory" class="primary">Save selected</button>
+</dialog>
+<dialog id="audit">
+<div class="bar"><h2>34-column CSV check</h2><div class="fill"></div><button id="closeAudit">Close</button></div>
+<p id="fileStatus" role="status"></p>
+<div id="refBody" hidden>
+<div class="numbers" id="refNumbers"></div>
+<div class="problems" id="refAlerts"></div>
+<div class="bar"><label class="fill">Inspect a record<select id="whichRecord"></select></label></div>
+<div class="grid"><table id="refTable"><thead><tr><th>Position</th><th>Observed field</th><th>Original value</th></tr></thead><tbody></tbody></table></div>
+</div>
+<p class="fine">The reference comes from a sales invoice. This checks its structure and figures offline. Purchase import compatibility remains unverified.</p>
+</dialog>
+<dialog id="mapping">
+<div class="bar"><h2>Product master</h2><div class="fill"></div><button id="cancel">Close</button></div>
+<p id="activeMaster"></p>
+<div class="bar"><button id="pick">Choose workbook or CSV</button><button id="unlink">Disconnect</button></div>
+<p class="fine">Select a trusted XLSX, XLS or UTF-8 CSV. Original headings and data stay unchanged.</p>
+<div id="config" hidden>
+<div class="cols"><label>Worksheet<select id="sheetNo"></select></label><label>Heading row<select id="headerNo"></select></label></div>
+<div class="cols" id="mapFields"></div>
+<p>With a mapped batch column, a matching product, pack, and batch can suggest a code. A new batch is never added without confirmation. HSN conflicts stop the suggestion.</p>
+<button class="primary" id="apply">Connect master</button></div>
+<p id="mapStatus" role="status"></p>
+</dialog>
+<dialog id="viewer"><div class="bar"><strong>Original layout · corrected orientation</strong><div class="fill"></div><button id="viewZoom">Zoom</button><button id="closeView">Close</button></div><div class="picture"><img id="full" alt="Invoice photo"></div></dialog>
+</body></html>

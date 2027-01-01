@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+private/
+invoices/
+exports/
+*.xls*
+
+# Automatic updater rollback snapshots
+/backup-before-*/
