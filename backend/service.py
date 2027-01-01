@@ -8,6 +8,64 @@ from .dates import parse_bill
 from urllib.parse import urlsplit,parse_qs
 
 ROOT=Path(__file__).resolve().parents[1]
+
+AUTO_REQUIRED_FIELDS=('name','qty','rate','printed')
+AUTO_OPTIONAL_FIELDS=('batch','pack','exp')
+
+def auto_escalation_reason(doc):
+    rows=doc.get('rows') or []
+    if not rows:return 'No item rows were detected.'
+    fields=set(doc.get('fields') or ())
+    for key in AUTO_REQUIRED_FIELDS:
+        if key not in fields:return 'Could not identify the '+key.replace('_',' ')+' column.'
+    for i,row in enumerate(rows,1):
+        values=row.get('values') or {}
+        confidence=row.get('confidence') or {}
+        for key in AUTO_REQUIRED_FIELDS:
+            if not values.get(key):return f'Line {i} is missing {key.replace("_"," ")}.'
+            score=confidence.get(key)
+            if isinstance(score,(int,float)) and score<70:
+                return f'Line {i} has low OCR confidence for {key.replace("_"," ")}.'
+        for key in AUTO_OPTIONAL_FIELDS:
+            score=confidence.get(key)
+            if key in fields and values.get(key) and isinstance(score,(int,float)) and score<70:
+                return f'Line {i} has low OCR confidence for {key.replace("_"," ")}.'
+    count=(doc.get('details') or {}).get('photo_lines')
+    if isinstance(count,int) and count!=len(rows):
+        return f'The photo appears to have {count} item lines; local OCR found {len(rows)}.'
+    return ''
+
+def automatic_read(raw,turn=None):
+    try:
+        doc=extract.extract(raw,turn)
+    except ValueError as local_error:
+        if not cloud.configured():raise
+        try:
+            doc=cloud.extract(raw,turn)
+        except ValueError as cloud_error:
+            raise ValueError(f'Local OCR failed: {local_error} Automatic OpenAI fallback failed: {cloud_error}') from None
+        doc['auto']={'route':'openai','reason':'Local OCR could not complete.',
+                     'message':'Auto mode used paid OCR because local OCR could not complete.'}
+        return doc
+
+    reason=auto_escalation_reason(doc)
+    if not reason:
+        doc['auto']={'route':'local','reason':'Local OCR passed the automatic quality checks.'}
+        return doc
+    if not cloud.configured():
+        doc['auto']={'route':'local','reason':reason,
+                     'message':'Auto mode kept the local result; OpenAI is not configured for fallback. '+reason}
+        return doc
+    try:
+        paid=cloud.extract(raw,turn)
+    except ValueError as error:
+        doc['auto']={'route':'local','reason':reason,
+                     'message':'Automatic OpenAI fallback failed; showing the local result. '+str(error)}
+        return doc
+    paid['auto']={'route':'openai','reason':reason,
+                  'message':'Auto mode used paid OCR: '+reason}
+    return paid
+
 def make_server(prefer_cloud=False):
     state={'master':Master(),'pending':None}
     session=secrets.token_urlsafe(32)
@@ -85,13 +143,16 @@ def make_server(prefer_cloud=False):
                         if route!='/read':
                             payload=(ROOT/'samples'/('sample-20-1.png' if route=='/sample20' else 'dense-40.png')).read_bytes()
                         engine=parse_qs(path.query).get('engine',['local'])[0]
-                        if engine not in ('local','openai'):raise ValueError('Choose an OCR engine.')
-                        if engine=='openai':
+                        if engine not in ('local','openai','auto'):raise ValueError('Choose an OCR engine.')
+                        if engine=='auto':
+                            if route!='/read':raise ValueError('Automatic OCR is available for invoice photos only.')
+                            doc=automatic_read(payload,None if turn=='auto' else int(turn))
+                        elif engine=='openai':
                             if route!='/read' or self.headers.get('X-BillFlow-Cloud')!='confirm':
                                 return self.reply(403,{'error':'Confirm photo upload before OpenAI OCR.'})
-                            reader=cloud.extract
-                        else:reader=extract.extract
-                        doc=reader(payload,None if turn=='auto' else int(turn))
+                            doc=cloud.extract(payload,None if turn=='auto' else int(turn))
+                        else:
+                            doc=extract.extract(payload,None if turn=='auto' else int(turn))
                         packs.apply(doc)
                         with master_lock:doc.update(review.assess(doc,state['master']))
                         return self.reply(200,doc)

@@ -21,14 +21,34 @@ function save(blob,name){
  const url=URL.createObjectURL(blob),a=node('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),6000);
 }
 function cloudSelected(){return $('engine').value==='openai'}
-function ready(){return cloudSelected()?info?.openai:info?.engine}
+function autoSelected(){return $('engine').value==='auto'}
+function rowHasValues(row){
+ return Object.values(row?.values||{}).some(value=>value!=null&&String(value).trim()!=='');
+}
+function visibleRows(j){
+ if(!j?.doc)return [];
+ return j.doc.rows.map((row,index)=>({row,index}))
+  .filter(({row,index})=>rowHasValues(row)||j.keepBlankIndex===index);
+}
+function tableRow(index){
+ return Array.from(document.querySelectorAll('#table tbody tr'))
+  .find(row=>Number(row.dataset.rowIndex)===index);
+}
+function ready(){
+ const mode=$('engine').value;
+ return mode==='openai'?info?.openai:mode==='auto'?info?.engine||info?.openai:info?.engine;
+}
 function engineChanged(){
  const cloud=cloudSelected();
  $('health').classList.toggle('paid',cloud);
- $('health').textContent=cloud?(info?.openai?'GPT-6.1 Terra · Paid':'API key required'):(info?.engine?'Local OCR · ₹0 API':'Local OCR unavailable');
+ $('health').textContent=cloud?(info?.openai?'GPT-6.1 Terra · Paid':'API key required'):autoSelected()
+  ?(info?.openai?'Auto OCR · Paid fallback available':'Auto OCR · Local only; no API key')
+  :(info?.engine?'Local OCR · ₹0 API':'Local OCR unavailable');
  $('engineNote').textContent=cloud
   ?(info?.openai?'Sends each confirmed photo to OpenAI. Ruled rows may be separated and numbered. API charges apply.':'Open Start-OpenAI.cmd and enter your API key in the terminal.')
-  :(info?.engine?'Photos stay on this PC.':'Run Setup.cmd to install Tesseract or choose GPT-6.1 Terra.');
+  :autoSelected()
+   ?'Runs local OCR first. If key fields are missing or uncertain, the photo may be sent to OpenAI automatically and incur a charge. Choose Local to prevent uploads.'
+   :(info?.engine?'Photos stay on this PC.':'Run Setup.cmd to install Tesseract or choose Auto / GPT-6.1 Terra.');
  queue();
 }
 $('engine').onchange=engineChanged;
@@ -53,7 +73,7 @@ $('recheckFile').onchange=async e=>{
  try{
   const d=await api('recheck',new Blob([j.file,file]),false,{'X-Photo-Bytes':String(j.file.size)});
   for(const row of d.rows)row.initial={...row.values};
-  clearTimeout(j.timer);j.doc=d;j.original=d.rows.length;j.selected=0;j.revision++;j.dirty=false;j.error='';
+  clearTimeout(j.timer);j.doc=d;j.original=d.rows.length;j.selected=0;j.keepBlankIndex=null;j.revision++;j.dirty=false;j.error='';
   await recall(j);
   if(active===j)notice('Local recheck complete. Verify highlighted identifiers against the photo.');
  }catch(error){if(active===j)notice(error.message)}
@@ -74,7 +94,7 @@ function queue(){
  $('queue').replaceChildren();
  for(const [i,j] of jobs.entries()){
   const b=node('button',null,'job'+(active===j?' active':''));
-  b.append(node('b',(i+1)+'. '+j.name),node('span',j.scanning?(j.cloud?'Reading with GPT-6.1 Terra…':'Reading locally…'):j.error?'Check photo':j.doc?j.doc.rows.length+' rows · '+j.doc.elapsed+' s'+(j.dirty?' · edited':''):'Ready to scan'));
+  b.append(node('b',(i+1)+'. '+j.name),node('span',j.scanning?(j.engine==='openai'?'Reading with GPT-6.1 Terra…':j.engine==='auto'?'Reading locally; checking quality…':'Reading locally…'):j.error?'Check photo':j.doc?j.doc.rows.length+' rows · '+j.doc.elapsed+' s'+(j.doc.auto?.route==='openai'?' · Auto paid fallback':'')+(j.dirty?' · edited':''):'Ready to scan'));
   b.onclick=()=>{active=j;display()};$('queue').append(b);
  }
  if(!jobs.length)$('queue').append(node('p','No photos added yet'));
@@ -115,22 +135,24 @@ $('remove').onclick=()=>{
 };
 async function run(list,turn='auto'){
  if(busy||!list.length)return;
- const cloud=cloudSelected()&&!list[0].demo;
- if(!(cloud?info?.openai:info?.engine))return;
- if(cloud&&!confirm('Send '+list.length+' invoice photo(s) to OpenAI for GPT-6.1 Terra OCR? Ruled rows may be separated and numbered in the uploaded copy. Each scan or rescan may incur API charges. Only send invoices you are authorised to share.'))return;
+ const selected=$('engine').value;
+ const paidCount=list.filter(j=>!j.demo).length;
+ if(!ready())return;
+ if(selected==='openai'&&paidCount&&!confirm('Send '+paidCount+' invoice photo(s) to OpenAI for GPT-6.1 Terra OCR? Ruled rows may be separated and numbered in the uploaded copy. Each scan or rescan may incur API charges. Only send invoices you are authorised to share.'))return;
  busy=true;queue();
  for(const j of list){
-  j.scanning=true;j.cloud=cloud;j.error='';if(active===j&&!j.doc)display();else queue();
+  const mode=j.demo?'local':selected;
+  j.scanning=true;j.engine=mode;j.cloud=mode==='openai';j.error='';if(active===j&&!j.doc)display();else queue();
   try{
-   const d=await api((j.demo?'sample'+j.demo:'read')+'?turn='+turn+(cloud?'&engine=openai':''),j.file||{},false,cloud?{'X-BillFlow-Cloud':'confirm'}:{});
+   const d=await api((j.demo?'sample'+j.demo:'read')+'?turn='+turn+(mode==='local'?'':'&engine='+mode),j.file||{},false,mode==='openai'?{'X-BillFlow-Cloud':'confirm'}:{});
    for(const row of d.rows)row.initial={...row.values};
-   j.doc=d;j.original=d.rows.length;j.selected=0;j.revision++;j.dirty=false;await recall(j);
+   j.doc=d;j.cloud=!!d.cloud;j.original=d.rows.length;j.selected=0;j.keepBlankIndex=null;j.revision++;j.dirty=false;await recall(j);
   }catch(e){
    j.scanning=false;
    if(!j.doc)j.error=e.message;
    if(active===j)display();else queue();
    if(j.doc)notice('Rescan failed. Previous rows kept. '+e.message);
-   if(cloud){notice((j.doc?'Previous rows kept. ':'')+'Cloud scan stopped. '+e.message);break}
+   if(mode==='openai'){notice((j.doc?'Previous rows kept. ':'')+'Cloud scan stopped. '+e.message);break}
    continue;
   }
   j.scanning=false;
@@ -208,6 +230,7 @@ function displayMemory(j){
  const options=r=>Object.entries(r.learned||{}).filter(([k,value])=>r.values[k]===r.initial[k]&&value!==r.values[k]);
  const first=d.rows.findIndex(r=>options(r).length);
  if(first<0)return;
+ if(j.selected<0||!d.rows[j.selected])return;
  area.hidden=false;
  const row=d.rows[j.selected], choices=options(row);
  if(!choices.length){
@@ -218,7 +241,8 @@ function displayMemory(j){
  for(const [k,value] of choices){
   const use=node('button','Use '+labels[k]+' · '+value);
   use.onclick=()=>{
-   const input=$('table').tBodies[0].rows[j.selected].querySelector('input[data-key="'+k+'"]');
+   const input=tableRow(j.selected)?.querySelector('input[data-key="'+k+'"]');
+   if(!input)return;
    input.value=value;input.dispatchEvent(new Event('input'));displayMemory(j)
   };
   area.append(use)
@@ -317,18 +341,38 @@ function drawBand(){
 function select(i,scroll=false){
  if(!active?.doc)return;
  const j=active,d=j.doc;
- j.selected=Math.min(Math.max(0,i),Math.max(0,d.rows.length-1));
- const tr=Array.from(document.querySelectorAll('#table tbody tr'));
- tr.forEach((r,n)=>r.classList.toggle('current',n===j.selected));
- if(scroll&&tr[j.selected])tr[j.selected].scrollIntoView({block:'nearest',inline:'nearest'});
- $('selected').textContent=d.rows.length
-  ?(d.rows[j.selected]?.band?'Source row · Line ':'Full photo · Line ')+(j.selected+1)+' of '+d.rows.length+
-   (d.rows[j.selected]?.band?'':' · row crop unavailable')
-  :'No rows';
- $('prev').disabled=!j.selected;$('next').disabled=j.selected>=d.rows.length-1;
- $('delete').disabled=!d.rows.length;$('csv').disabled=!d.rows.length;
+ if(j.keepBlankIndex!=null&&i!==j.keepBlankIndex&&!rowHasValues(d.rows[j.keepBlankIndex])){
+  j.keepBlankIndex=null;
+  paintTable();
+ }
+ const visible=visibleRows(j);
+ if(!visible.length){
+  j.selected=-1;
+  $('selected').textContent='No populated item rows';
+  $('prev').disabled=true;$('next').disabled=true;$('delete').disabled=true;$('csv').disabled=true;
+  $('addToMaster').hidden=true;$('alerts').replaceChildren();drawBand();showMapping(d,null);
+  $('referenceFields').hidden=true;$('repeatRate').value='';$('sourceOrder').value='';
+  displayMemory(j);
+  return;
+ }
+ let position=visible.findIndex(item=>item.index===i);
+ if(position<0){
+  position=visible.findIndex(item=>item.index>i);
+  if(position<0)position=visible.length-1;
+  i=visible[position].index;
+ }
+ j.selected=i;
+ const selectedRow=tableRow(i);
+ document.querySelectorAll('#table tbody tr[data-row-index]').forEach(row=>
+  row.classList.toggle('current',Number(row.dataset.rowIndex)===i));
+ if(scroll&&selectedRow)selectedRow.scrollIntoView({block:'nearest',inline:'nearest'});
+ const rowData=d.rows[i];
+ $('selected').textContent=(rowData.band?'Source row':'Full photo')+' · Item '+(position+1)+' of '+visible.length+
+  ' · source line '+(i+1)+(rowData.band?'':' · row crop unavailable');
+ $('prev').disabled=position===0;$('next').disabled=position===visible.length-1;
+ $('delete').disabled=false;$('csv').disabled=false;
  displayMemory(j);
- const report=d.reports[j.selected],row=d.rows[j.selected];
+ const report=d.reports[i],row=d.rows[i];
  const canAdd=masterCount&&['unmatched','new batch'].includes(report?.match);
  $('addToMaster').hidden=!canAdd;
  $('addToMaster').textContent=report?.match==='new batch'?'Add new batch':'Add to master';
@@ -351,7 +395,7 @@ function select(i,scroll=false){
  if(!report){$('alerts').append(node('span','Checking…'));return}
  for(const [k,issues] of Object.entries(report.warnings)){
   const b=node('button',labels[k]+' · '+issues.join(' / '));
-  b.onclick=()=>tr[j.selected].querySelector('input[data-key="'+k+'"]').focus();$('alerts').append(b);
+  b.onclick=()=>tableRow(j.selected)?.querySelector('input[data-key="'+k+'"]')?.focus();$('alerts').append(b);
   if(row.uncertain_fields?.includes(k)){
    const acknowledge=node('button','Confirm '+labels[k]+' against photo','alt');
    acknowledge.onclick=()=>{
@@ -363,7 +407,7 @@ function select(i,scroll=false){
   const alt=row.alternates?.[k];
   if(alt){
    const a=node('button','Use alternate '+labels[k]+': '+alt,'alt');
-   a.onclick=()=>{const input=tr[j.selected].querySelector('input[data-key="'+k+'"]');input.value=alt;input.dispatchEvent(new Event('input'));input.focus()};
+   a.onclick=()=>{const input=tableRow(j.selected)?.querySelector('input[data-key="'+k+'"]');if(!input)return;input.value=alt;input.dispatchEvent(new Event('input'));input.focus()};
    $('alerts').append(a);
    if(d.cloud){
     const keep=node('button','Keep current '+labels[k]);
@@ -439,8 +483,13 @@ function paintTable(){
  const head=node('tr'),body=$('table').tBodies[0];body.replaceChildren();
  for(const t of ['#',...columns.map(k=>labels[k]),'Master code','Master HSN','Match'])head.append(node('th',t));
  $('table').tHead.replaceChildren(head);
- for(const [n,r] of d.rows.entries()){
-  const tr=node('tr');tr.append(node('td',n+1));
+ const visible=visibleRows(j);
+ if(!visible.length){
+  const tr=node('tr'),cell=node('td','No populated item rows. Use + Add row to enter an item.');
+  cell.colSpan=columns.length+4;tr.append(cell);body.append(tr);return;
+ }
+ for(const {row:r,index:n} of visible){
+  const tr=node('tr');tr.dataset.rowIndex=String(n);tr.append(node('td',n+1));
   tr.onclick=()=>select(n);
   for(const k of columns){
    const td=node('td'),field=node('input');field.value=r.values[k];field.dataset.key=k;
@@ -448,12 +497,16 @@ function paintTable(){
    field.setAttribute('aria-label','Line '+(n+1)+' '+labels[k]);
    if(k==='exp')field.placeholder='MM-YY';
    field.onfocus=()=>select(n);field.oninput=()=>{
+    const hadValues=rowHasValues(r);
     if(k==='name'&&r.pack_correction&&r.values.pack===r.pack_correction.after){
      r.values.pack=r.pack_correction.before;
      tr.querySelector('input[data-key="pack"]').value=r.values.pack;
     }
     if(k==='name'||k==='pack')delete r.pack_correction;
     r.values[k]=field.value;delete r.confidence[k];if(r.alternates)delete r.alternates[k];
+    const hasValues=rowHasValues(r);
+    if(hasValues&&j.keepBlankIndex===n)j.keepBlankIndex=null;
+    if(hadValues&&!hasValues){paintTable();select(n)}
     changed(j);
    };
    td.append(field);tr.append(td);
@@ -464,45 +517,64 @@ function paintTable(){
 }
 function comparisonText(d){
  const x=d.comparison;
- if(!x)return '';
- if(x.status==='cells')return x.localRows+' physical rows checked by local OCR. Confirm highlighted disagreements against the photo.';
- if(x.status==='unverified')return 'Local cells could not be reconciled. Verify the numbered photo rows and totals.';
- if(x.status==='unavailable')return 'Local check unavailable. Install Tesseract for a second reading.';
- if(x.status==='failed')return 'Local check failed. Verify against the photo.';
- const count=d.rows.reduce((n,r)=>n+Object.keys(r.alternates||{}).length,0);
- return 'Local check matched '+x.matched+' of '+x.total+' scanned rows · '+count+' alternatives'+(x.localRows!==x.total?' · Check row count, local OCR detected '+x.localRows:'');
+ let result='';
+ if(x?.status==='cells')result=x.localRows+' physical rows checked by local OCR. Confirm highlighted disagreements against the photo.';
+ else if(x?.status==='unverified')result='Local cells could not be reconciled. Verify the numbered photo rows and totals.';
+ else if(x?.status==='unavailable')result='Local check unavailable. Install Tesseract for a second reading.';
+ else if(x?.status==='failed')result='Local check failed. Verify against the photo.';
+ else if(x){
+  const count=d.rows.reduce((n,r)=>n+Object.keys(r.alternates||{}).length,0);
+  result='Local check matched '+x.matched+' of '+x.total+' scanned rows · '+count+' alternatives'+(x.localRows!==x.total?' · Check row count, local OCR detected '+x.localRows:'');
+ }
+ return [d.auto?.message,result].filter(Boolean).join(' ');
 }
 function update(){
  const j=active,d=j.doc;
+ const visible=visibleRows(j);
  showBalance(d.balance);
  $('comparison').textContent=comparisonText(d);
- const count=d.reports.filter(r=>r&&Object.keys(r.warnings).length).length;
- const modelFlags=d.rows.reduce((n,row)=>n+(row.uncertain_fields?.length||0),0);
- $('metrics').textContent=d.rows.length+' rows · '+d.elapsed+' s · '+(d.cloud?'GPT-6.1 Terra · Paid API':'Local · ₹0 API cost')+
+ const reports=visible.map(item=>d.reports[item.index]);
+ const count=reports.filter(r=>r&&Object.keys(r.warnings).length).length;
+ const modelFlags=visible.reduce((n,item)=>n+(item.row.uncertain_fields?.length||0),0);
+ $('metrics').textContent=visible.length+' item rows · '+d.elapsed+' s · '+(d.cloud?'GPT-6.1 Terra · Paid API':'Local · ₹0 API cost')+
   (modelFlags?' · '+modelFlags+' model-marked uncertain':'')+' · Verify every value against photo';
- $('issues').textContent=count+' flagged';$('flag').disabled=!count;
- const trs=$('table').tBodies[0].rows;
- d.reports.forEach((r,n)=>{
-  if(!r||!trs[n])return;
-  const c=trs[n].cells;
+ $('issues').textContent=count+' flagged';$('flag').disabled=!count;$('pharmabytes').disabled=!visible.length;
+ visible.forEach(({index})=>{
+  const r=d.reports[index],tr=tableRow(index);
+  if(!r||!tr)return;
+  const c=tr.cells;
   columns.forEach((k,i)=>{const td=c[1+i];td.classList.toggle('flag',!!r.warnings[k]);td.title=(r.warnings[k]||[]).join(' / ')});
   [r.master_code||'—',r.master_hsn||'—',r.match].forEach((s,i)=>c[1+columns.length+i].textContent=s);
  });
  select(j.selected);
 }
-$('prev').onclick=()=>select(active.selected-1,true);
-$('next').onclick=()=>select(active.selected+1,true);
+function moveVisibleSelection(offset){
+ const visible=visibleRows(active),position=visible.findIndex(item=>item.index===active.selected);
+ const target=visible[position+offset];
+ if(target)select(target.index,true);
+}
+$('prev').onclick=()=>moveVisibleSelection(-1);
+$('next').onclick=()=>moveVisibleSelection(1);
 $('flag').onclick=()=>{
- const arr=active.doc.reports;
- for(let k=1;k<=arr.length;k++){const i=(active.selected+k)%arr.length;if(arr[i]&&Object.keys(arr[i].warnings).length){select(i,true);break}}
+ const visible=visibleRows(active),position=visible.findIndex(item=>item.index===active.selected);
+ if(!visible.length)return;
+ const start=Math.max(0,position);
+ for(let k=1;k<=visible.length;k++){
+  const index=visible[(start+k)%visible.length].index,report=active.doc.reports[index];
+  if(report&&Object.keys(report.warnings).length){select(index,true);break}
+ }
 };
 $('insert').onclick=()=>{
- const j=active,d=j.doc,i=d.rows.length?j.selected+1:0;
- d.rows.splice(i,0,{values:Object.fromEntries(columns.map(k=>[k,''])),confidence:{},band:null});d.reports.splice(i,0,null);j.selected=i;changed(j);paintTable();update();select(i,true);
+ const j=active,d=j.doc,i=j.selected>=0?j.selected+1:0;
+ d.rows.splice(i,0,{values:Object.fromEntries(columns.map(k=>[k,''])),confidence:{},band:null});d.reports.splice(i,0,null);
+ j.keepBlankIndex=i;j.selected=i;changed(j);paintTable();update();select(i,true);
 };
 $('delete').onclick=()=>{
  const j=active;if(!confirm('Remove row '+(j.selected+1)+' from this draft?'))return;
- j.doc.rows.splice(j.selected,1);j.doc.reports.splice(j.selected,1);changed(j);paintTable();update()
+ j.doc.rows.splice(j.selected,1);j.doc.reports.splice(j.selected,1);
+ if(j.keepBlankIndex===j.selected)j.keepBlankIndex=null;
+ else if(j.keepBlankIndex>j.selected)j.keepBlankIndex--;
+ changed(j);paintTable();update()
 };
 $('zoom').onclick=()=>document.querySelector('.strip').classList.toggle('zoom');
 $('viewZoom').onclick=()=>document.querySelector('.picture').classList.toggle('zoom');
@@ -611,7 +683,7 @@ async function init(){
   info=await api('info');masterCount=info.count;masterBatch=Boolean(info.masterBatch);
   labels=Object.fromEntries(info.fields.map((k,i)=>[k,info.labels[i]]));
   columns=info.fields.slice();
-  $('engine').value=info.openai&&(info.preferCloud||!info.engine)?'openai':'local';
+  $('engine').value='auto';
   engineChanged();
  }catch(e){notice('Cannot connect to the local server. Run Start.cmd and open the new address.')}
 }

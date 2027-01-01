@@ -53,17 +53,22 @@ def from_review(payload):
                     for r in rows],
                 totals={k:first.get('bill_'+k,'').removeprefix("'") for k in FOOTER})
 
+def has_item_values(line):
+    return any(value is not None and str(value).strip()
+               for value in line['values'].values())
+
 def draft(doc, scheme_test=False):
     with localcontext() as ctx:
         ctx.prec=56
         return build(doc,scheme_test)
 
 def build(doc,scheme_test=False):
+    rows=[line for line in doc['rows'] if has_item_values(line)]
+    doc={**doc,'rows':rows}
     notes=[]
     def warn(message):
         if message not in notes:notes.append(message)
     meta=doc['meta']
-    rows=doc['rows']
     if not 1<=len(rows)<=500:raise ValueError('Choose an invoice with 1 to 500 items.')
     if not all(meta.get(k,'').strip() for k in ('invoice','company')):
         raise ValueError('Enter supplier and invoice number first.')

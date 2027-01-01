@@ -1,9 +1,10 @@
 import unittest,io,threading,csv,json,re
 from http.client import HTTPConnection
 from pathlib import Path
+from unittest.mock import patch
 import openpyxl
 from backend.master import Master
-from backend.service import make_server
+from backend.service import auto_escalation_reason,make_server
 from backend.extract import metadata, FIELDS, header
 from backend.review import check,review_csv
 from backend.vision import read_image
@@ -14,6 +15,12 @@ def row(**kwargs):
     data.update(name='Test Product',pack='10TAB',batch='AB25',exp='12-29',qty='10',rate='5.00',discount='10',printed='45.00',gst='5',hsn='001234')
     data.update(kwargs)
     return dict(values=data)
+
+def auto_doc():
+    fields=['name','qty','rate','printed']
+    record=row()
+    record['confidence']={key:95 for key in fields}
+    return dict(rows=[record],fields=fields,details={'photo_lines':1})
 
 class Checks(unittest.TestCase):
     def test_validation(self):
@@ -116,6 +123,17 @@ class Checks(unittest.TestCase):
     def test_metadata(self):
         lines=[[dict(t=t,x=i*100) for i,t in enumerate(s.split())] for s in ['Test Pharma No. INV-004Z','24Dec 2026']]
         self.assertEqual(metadata(lines,1000),dict(company='Test Pharma',invoice='INV-004Z',month='12-2026'))
+    def test_auto_escalation_uses_ocr_quality_not_business_warnings(self):
+        doc=auto_doc()
+        self.assertEqual(auto_escalation_reason(doc),'')
+        doc['rows'][0]['values']['rate']=''
+        self.assertIn('missing rate',auto_escalation_reason(doc))
+        doc=auto_doc()
+        doc['rows'][0]['confidence']['printed']=55
+        self.assertIn('low OCR confidence',auto_escalation_reason(doc))
+        doc=auto_doc()
+        doc['details']['photo_lines']=2
+        self.assertIn('appears to have 2 item lines',auto_escalation_reason(doc))
 
 class LocalServer(unittest.TestCase):
     def setUp(self):
@@ -152,6 +170,60 @@ class LocalServer(unittest.TestCase):
         code,data=self.call('POST','/csv',json.dumps(doc),self.h)
         self.assertEqual(code,200)
         self.assertEqual(len(data.decode('utf-8-sig').splitlines()),21)
+    def test_auto_escalates_once_without_per_photo_confirmation(self):
+        local=auto_doc()
+        local['rows'][0]['confidence']['rate']=55
+        paid=auto_doc()
+        paid.update(method='GPT-6.1 Terra',cloud=True,page='image')
+        with patch('backend.service.extract.extract',return_value=local), \
+             patch('backend.service.cloud.configured',return_value=True), \
+             patch('backend.service.cloud.extract',return_value=paid) as paid_read, \
+             patch('backend.service.packs.apply'), \
+             patch('backend.service.review.assess',return_value={'reports':[],'balance':{}}):
+            code,data=self.call('POST','/read?engine=auto',b'image',self.h)
+        self.assertEqual(code,200)
+        result=json.loads(data)
+        self.assertEqual(result['auto']['route'],'openai')
+        self.assertEqual(paid_read.call_count,1)
+    def test_auto_keeps_good_local_reading_without_cloud_call(self):
+        local=auto_doc()
+        with patch('backend.service.extract.extract',return_value=local), \
+             patch('backend.service.cloud.configured',return_value=True), \
+             patch('backend.service.cloud.extract') as paid_read, \
+             patch('backend.service.packs.apply'), \
+             patch('backend.service.review.assess',return_value={'reports':[],'balance':{}}):
+            code,data=self.call('POST','/read?engine=auto',b'image',self.h)
+        self.assertEqual(code,200)
+        result=json.loads(data)
+        self.assertEqual(result['auto']['route'],'local')
+        paid_read.assert_not_called()
+    def test_auto_keeps_local_reading_when_paid_fallback_is_unavailable(self):
+        local=auto_doc()
+        local['rows'][0]['confidence']['rate']=55
+        with patch('backend.service.extract.extract',return_value=local), \
+             patch('backend.service.cloud.configured',return_value=False), \
+             patch('backend.service.cloud.extract') as paid_read, \
+             patch('backend.service.packs.apply'), \
+             patch('backend.service.review.assess',return_value={'reports':[],'balance':{}}):
+            code,data=self.call('POST','/read?engine=auto',b'image',self.h)
+        self.assertEqual(code,200)
+        result=json.loads(data)
+        self.assertEqual(result['auto']['route'],'local')
+        self.assertIn('not configured',result['auto']['message'])
+        paid_read.assert_not_called()
+    def test_auto_reports_paid_failure_and_keeps_local_reading(self):
+        local=auto_doc()
+        local['rows'][0]['confidence']['rate']=55
+        with patch('backend.service.extract.extract',return_value=local), \
+             patch('backend.service.cloud.configured',return_value=True), \
+             patch('backend.service.cloud.extract',side_effect=ValueError('quota unavailable')), \
+             patch('backend.service.packs.apply'), \
+             patch('backend.service.review.assess',return_value={'reports':[],'balance':{}}):
+            code,data=self.call('POST','/read?engine=auto',b'image',self.h)
+        self.assertEqual(code,200)
+        result=json.loads(data)
+        self.assertEqual(result['auto']['route'],'local')
+        self.assertIn('quota unavailable',result['auto']['message'])
     def test_add_master_item_route(self):
         code,data=self.call('POST','/master.csv',(SAMPLES/'demo-master.csv').read_bytes(),self.h)
         self.assertEqual(code,200)

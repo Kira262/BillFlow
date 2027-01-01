@@ -30,6 +30,15 @@ The OCR selector in the left panel chooses the engine:
 
 The model selector and the completed-scan status indicate which path was used. Local verification may also run after a paid scan; that second pass uses Tesseract and does not send another API request.
 
+### Auto · Local first
+
+- This is the default for employee workflows. It runs Tesseract first and sends a photo to OpenAI only when local OCR finds no rows, misses a required item column/value, has low confidence on key fields, or its estimated row count differs from the extracted rows.
+- To enable paid fallback, start with `Start-OpenAI.cmd` and provide the API key. Otherwise Auto uses local OCR only.
+- Automatic escalation makes at most one paid OCR attempt per scan and does not ask employees for per-photo confirmation. Rescanning can incur another charge. Use this mode only when your organization authorizes invoice uploads to OpenAI.
+- If OpenAI is not configured, Auto keeps the local result and reports when a fallback was unavailable. If the paid fallback fails, it keeps the local result and displays the failure.
+- Warnings about business meaning (for example, scheme/free quantities or a product-master conflict) do not by themselves trigger a paid scan. They still need operator review; OCR cannot establish their meaning.
+- Choose **Local · Tesseract** to guarantee that photos stay on the computer, or **GPT-6.1 Terra · Paid** to send every scan after confirmation.
+
 ## 3. Navigate and edit
 
 - Use the hamburger button in the top-left to collapse or reopen the navigation sidebar. On a narrow window it hides or shows the navigation panel.
@@ -45,9 +54,9 @@ Add photos using **Add photos** or drag them into the page. Each photo is proces
 ## 5. Scan
 
 1. Select a queued invoice.
-2. Confirm the desired OCR engine in the selector.
+2. Leave **Auto · Local first** selected for automatic quality-based fallback, or choose Local/Paid to override it.
 3. Select **Scan invoice**, or **Scan queue** to process pending photos.
-4. If using OpenAI OCR, review the upload confirmation before accepting it.
+4. In Auto mode, eligible photos may be sent to OpenAI without a per-photo prompt. In Paid mode, review the upload confirmation before accepting it.
 5. Wait for the scan to finish. Cloud queue processing stops on the first error. Read the error shown in the app; retry only if appropriate.
 
 If orientation is wrong, use **Rotate 90° & rescan**. A rescan can replace the in-memory draft and, in paid mode, may incur another API charge. Confirm before replacing edits.
@@ -105,6 +114,8 @@ Select **Review CSV** to download a human-review file. It is marked `REVIEW ONLY
 Select **PharmaBytes CSV** only after checking all fields and totals. The app may block this draft for missing dates, unconfirmed visually uncertain values, arithmetic conflicts, or unconfirmed scheme/free-quantity cases.
 
 This is a provisional 34-column layout draft, not a verified live purchase import. Keep the Review CSV and original image. Do not post the draft to a live company without independently confirming the mapping and testing it safely.
+
+Rows with no non-whitespace invoice values are hidden from the item grid and omitted from the PharmaBytes draft. A zero is a value, not a blank. The draft retains its 34-field H/T/F structure, and the original review data is not deleted; Review CSV remains the full review record.
 
 The current provisional placements include:
 

@@ -9,6 +9,24 @@ def sample():
                 totals=dict(total='189',cgst='4.50',sgst='4.50',igst='0',adjustment='0'),rows=[dict(values=v)])
 
 class Draft(unittest.TestCase):
+    def test_blank_item_rows_are_filtered_without_mutating_source(self):
+        d=sample()
+        blank=dict(values={key:' ' for key in d['rows'][0]['values']})
+        d['rows']=[blank,d['rows'][0],dict(values={'qty':'\t'})]
+        result=pb.draft(d)
+        records=reference.load(result['csv'].encode())
+        self.assertEqual([record[0] for record in records],['H','T','F'])
+        self.assertTrue(all(len(record)==34 for record in records))
+        self.assertEqual(result['items'],1)
+        self.assertEqual(len(d['rows']),3)
+    def test_zero_counts_as_an_item_value(self):
+        self.assertTrue(pb.has_item_values({'values':{'qty':'0'}}))
+        self.assertFalse(pb.has_item_values({'values':{'qty':'  '}}))
+    def test_empty_item_rows_cannot_create_header_footer_only_draft(self):
+        d=sample()
+        d['rows']=[dict(values={'name':' ','qty':''})]
+        with self.assertRaisesRegex(ValueError,'1 to 500 items'):
+            pb.draft(d)
     def test_shape(self):
         d=sample()
         r=reference.inspect(pb.draft(d)['csv'].encode())
