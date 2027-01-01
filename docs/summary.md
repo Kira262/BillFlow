@@ -11,6 +11,6 @@ BillFlow helps a person review purchase information read from supplier invoices,
 
 ## Where to go next
 
-- [README](README.md) for the developer entry point and project layout.
+- [README](../README.md) for the developer entry point and project layout.
 - [User instructions](instructions.md) for operating the application.
 - [CSV format notes](FORMAT.md) for the provisional 34-column draft format.

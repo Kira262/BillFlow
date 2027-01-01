@@ -4,13 +4,13 @@ This file covers repository structure and developer checks. It intentionally exc
 
 ## Documentation
 
-- [Project summary](summary.md): product purpose and boundaries.
-- [User instructions](instructions.md): setup, scanning, review, export, and troubleshooting.
-- [34-column CSV format notes](FORMAT.md): draft positions, validation rules, and limitations.
+- [Project summary](docs/summary.md): product purpose and boundaries.
+- [User instructions](docs/instructions.md): setup, scanning, review, export, and troubleshooting.
+- [34-column CSV format notes](docs/FORMAT.md): draft positions, validation rules, and limitations.
 
 ## Development
 
-Use the setup steps in [User instructions](instructions.md) to create `.venv` and install dependencies. From the project root, run:
+Use the setup steps in [User instructions](docs/instructions.md) to create `.venv` and install dependencies. From the project root, run:
 
 ```bat
 .venv\Scripts\python.exe -B -m unittest discover -s tests -v
@@ -31,7 +31,5 @@ The tests are offline. The synthetic OCR benchmark requires Tesseract with Engli
 - `frontend/`: browser interface.
 - `tests/`: offline regression suite.
 - `samples/`: fictional test and demo data only.
-
-## Legacy updater
-
-`update_billflow_149.py` is a standalone migration helper for older BillFlow Local 1.4.3–1.4.8 folders. It is not needed to run the current application. Close BillFlow and review the updater's instructions before using it on an older copy.
+- `docs/`: operator and developer documentation.
+- `archive/`: retained pre-release snapshots; not used by the application.

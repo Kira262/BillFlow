@@ -1,6 +1,6 @@
 # Observed 34-position CSV format
 
-These observations describe one sales invoice. The current reference uses compact numbers and hyphenated dates. The earlier reference used fixed precision and slashes. The purchase application may interpret these fields differently. The separate PharmaBytes draft exporter uses the assumptions in README.md. The checker is read only.
+These observations describe one sales invoice. The current reference uses compact numbers and hyphenated dates. The earlier reference used fixed precision and slashes. The purchase application may interpret these fields differently. The separate PharmaBytes draft exporter uses the assumptions in [README.md](../README.md). The checker is read only.
 
 ## Reading the table
 

@@ -8,4 +8,4 @@ exports/
 *.xls*
 
 # Automatic updater rollback snapshots
-/backup-before-*/
+/archive/backup-before-*/
