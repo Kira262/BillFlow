@@ -1,5 +1,5 @@
 import unittest,json,csv,io
-from backend import pharmabytes as pb,reference
+from backend import history, pharmabytes as pb,reference
 import test_local
 
 def sample():
@@ -61,7 +61,8 @@ class Draft(unittest.TestCase):
         try:
             self.assertIn(b'id="pharmabytes"',server.call('GET','/')[1])
             d=sample()
-            code,body=server.call('POST','/pharmabytes',json.dumps(d),server.h)
+            headers={**server.h,'X-BillFlow-Supplier-Codes':'true'}
+            code,body=server.call('POST','/pharmabytes',json.dumps(d),headers)
             self.assertEqual(code,200)
             raw=json.loads(body)['csv']
             rec=dict(**d['meta'],**d['details'],**d['rows'][0]['values'],status='REVIEW ONLY')
@@ -70,7 +71,91 @@ class Draft(unittest.TestCase):
             w=csv.DictWriter(buf,fieldnames=rec)
             w.writeheader()
             w.writerow(rec)
-            code,body=server.call('POST','/convert-review',buf.getvalue(),server.h)
+            code,body=server.call('POST','/convert-review',buf.getvalue(),headers)
             self.assertEqual(code,200)
             self.assertEqual(json.loads(body)['csv'],raw)
         finally:server.doCleanups()
+    def test_master_code_uses_name_and_pack_for_new_batch_and_requires_ambiguous_choice(self):
+        from backend.master import Master
+        source=(b'Name,Code,Pack,HSN,Batch\nWidget,000067,10 TAB,12345678,OLD1\n'
+                b'Widget,000067,10 TAB,12345678,OLD2\nGadget,000068,20 TAB,12345678,OLD3\n')
+        master=Master()
+        preview=master.load(source,'.csv')
+        master.apply(0,preview['guesses'][0])
+        doc=sample()
+        doc['rows'][0]['values'].update(name='Widget',item_code='SUP-9',pack='10TAB',
+                                        batch='NEW1',hsn='12345678')
+        second=dict(values=dict(doc['rows'][0]['values']))
+        second['values'].update(name='Gadget',item_code='SUP-10',pack='20TAB',batch='NEW2')
+        doc['rows'].append(second)
+        doc['totals'].update(total='378',cgst='9',sgst='9')
+        rows=reference.load(pb.draft(doc,master=master,supplier_codes=False)['csv'].encode())
+        self.assertEqual([row[3:5] for row in rows[1:-1]],
+                         [['000067','000067'],['000068','000068']])
+        source=b'Name,Code,Pack,HSN\nWidget,000067,10 TAB,12345678\nWidget,000068,10 TAB,12345678\n'
+        master=Master()
+        preview=master.load(source,'.csv')
+        master.apply(0,preview['guesses'][0])
+        doc=sample()
+        doc['rows'][0]['values'].update(name='Widget',item_code='SUP-9',pack='10TAB',hsn='12345678')
+        with self.assertRaisesRegex(ValueError,'Select a confirmed product'):
+            pb.draft(doc,master=master,supplier_codes=False)
+        doc['rows'][0]['master_selection']='000068'
+        rows=reference.load(pb.draft(doc,master=master,supplier_codes=False)['csv'].encode())
+        self.assertEqual(rows[1][3:5],['000068','000068'])
+    def test_http_export_writes_master_code_to_t4_and_t5(self):
+        server=test_local.LocalServer()
+        server.setUp()
+        self.addCleanup(server.doCleanups)
+        source=b'Name,Code,Pack,HSN\nWidget,000067,10 TAB,12345678\n'
+        code,data=server.call('POST','/master.csv',source,server.h)
+        self.assertEqual(code,200)
+        preview=json.loads(data)
+        code,_=server.call('POST','/apply',json.dumps({
+            'header':0,'mapping':preview['guesses'][0]}),server.h)
+        self.assertEqual(code,200)
+        doc=sample()
+        doc['rows'][0]['values'].update(name='Widget',item_code='SUP-9',pack='10TAB',hsn='12345678')
+        code,data=server.call('POST','/pharmabytes',json.dumps(doc),server.h)
+        self.assertEqual(code,200)
+        rows=reference.load(json.loads(data)['csv'].encode())
+        self.assertEqual(rows[1][3:5],['000067','000067'])
+    def test_export_history_confirmation_survives_server_restart(self):
+        server=test_local.LocalServer()
+        server.setUp()
+        self.addCleanup(server.doCleanups)
+        headers={**server.h,'X-BillFlow-Supplier-Codes':'true'}
+        doc=sample()
+        code,body=server.call('POST','/pharmabytes',json.dumps(doc),headers)
+        self.assertEqual(code,200)
+        result=json.loads(body)
+        self.assertFalse(history.was_exported(result['supplier'],result['invoice'],result['purchaseDate']))
+        code,body=server.call('POST','/history/record',json.dumps({
+            'supplier':result['supplier'],'invoice':result['invoice'],
+            'purchaseDate':result['purchaseDate']}),server.h)
+        self.assertEqual(code,200)
+        code,body=server.call('POST','/pharmabytes',json.dumps(doc),headers)
+        self.assertEqual(code,422)
+        self.assertTrue(json.loads(body)['needsDuplicateConfirmation'])
+        second=test_local.LocalServer()
+        second.storage_root=server.storage_root
+        second.setUp()
+        self.addCleanup(second.doCleanups)
+        second_headers={**second.h,'X-BillFlow-Supplier-Codes':'true'}
+        code,body=second.call('POST','/pharmabytes',json.dumps(doc),second_headers)
+        self.assertEqual(code,422)
+        second_headers['X-BillFlow-Duplicate']='confirm'
+        code,body=second.call('POST','/pharmabytes',json.dumps(doc),second_headers)
+        self.assertEqual(code,200)
+        self.assertEqual(json.loads(body)['csv'],result['csv'])
+    def test_default_export_requires_a_product_master_or_invoice_code_setting(self):
+        server=test_local.LocalServer()
+        server.setUp()
+        self.addCleanup(server.doCleanups)
+        doc=sample()
+        code,body=server.call('POST','/pharmabytes',json.dumps(doc),server.h)
+        self.assertEqual(code,400)
+        self.assertIn('confirmed product',json.loads(body)['error'])
+        headers={**server.h,'X-BillFlow-Supplier-Codes':'true'}
+        code,body=server.call('POST','/pharmabytes',json.dumps(doc),headers)
+        self.assertEqual(code,200)

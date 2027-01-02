@@ -107,7 +107,7 @@ class PhysicalRows(TestCase):
         saved=review.review_csv(cloud.parse(fixture()),Master())
         import io
         photo=io.BytesIO()
-        grid().save(photo,format='PNG')
+        grid().resize((1800,1080)).save(photo,format='PNG')
         with patch('backend.vision.engine',return_value='mock'),patch.object(cellscan,'top_fields',return_value=(
             dict(company='Wrong supplier',invoice='not-the-same'),{})),patch.object(cloud,'request_ocr') as paid:
             with self.assertRaisesRegex(ValueError,'match'):

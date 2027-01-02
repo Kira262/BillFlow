@@ -8,7 +8,10 @@ from . import packs, linecheck
 from .money import number, compute, FOOTER
 from .dates import month_of, expiry_month, parse_bill
 
-def check(rows,master):
+def check(rows,master,purchase_date=None,near_expiry_months=6):
+    if type(near_expiry_months) is not int or not 0<=near_expiry_months<=36:
+        raise ValueError('Near-expiry warning window must be from 0 to 36 months.')
+    purchase=parse_bill(purchase_date or '')
     if not isinstance(rows,list) or len(rows)>500:raise ValueError('Review up to 500 rows per page.')
     keys={}
     for i,line in enumerate(rows):
@@ -46,6 +49,15 @@ def check(rows,master):
         if row['item_code'] and row['item_code']==row['hsn']:flag('item_code','Same as HSN')
         if row['hsn'] and not re.fullmatch(r'(?:[0-9]{4}|[0-9]{6}|[0-9]{8})',row['hsn']):flag('hsn','Check digits against source')
         if row['exp'] and not re.fullmatch(r'(?:0[1-9]|1[012])-[0-9]{2}',row['exp']):flag('exp','Use MM-YY')
+        if row['exp'] and purchase:
+            try:
+                expiry=expiry_month(row['exp'])
+                mm,yy=map(int,expiry.split('-'))
+                difference=(2000+yy-purchase.year)*12+mm-purchase.month
+                if difference<0:flag('exp','Expiry month is before the purchase month')
+                elif difference<=near_expiry_months:
+                    flag('exp',f'Expires within {near_expiry_months} months of the purchase month')
+            except ValueError:pass
         vals={}
         for k in ('qty','free_qty','rate','sale_rate','old_mrp','mrp','discount','scheme','scheme_amount','scd','gst','cgst','sgst','igst','printed'):
             raw=row[k]
@@ -68,10 +80,11 @@ def check(rows,master):
             if abs(expected-vals['printed'])>Decimal('0.01'):
                 flag('printed',f'Check taxable basis. Qty × rate after discount gives {expected:.2f}')
                 for k in ('qty','rate','discount'):flag(k,'Check against line amount')
-        match=master.suggest(row)
-        if match['match'] not in ('no master','suggestion'):
+        match=master.suggest(row,line.get('master_selection',''))
+        if match.get('master_issue'):flag('hsn','Master: '+match['master_issue'])
+        if match['match'] not in ('no master','suggestion','selected'):
             field={'verify pack':'pack','pack mismatch':'pack','verify batch':'batch',
-                   'new batch':'batch','HSN conflict':'hsn'}.get(match['match'],'name')
+                   'new batch':'batch','HSN conflict':'hsn','invalid selection':'item_code'}.get(match['match'],'name')
             flag(field,'Master: '+match['match'])
         result.append(dict(warnings=warning,**match))
     linecheck.check_lines(rows, result)
@@ -82,10 +95,11 @@ def safe(v):
     if s.startswith('-') and number(s,True) is not None and ',' not in s:return s
     return "'"+s if s.lstrip().startswith(('=','+','-','@')) or s.startswith(('\t','\r','\n')) else s
 
-def assess(doc,master):
-    reports=check(doc['rows'],master)
+def assess(doc,master,near_expiry_months=6):
+    reports=check(doc['rows'],master,doc.get('details',{}).get('purchase_date'),near_expiry_months)
     result=compute(doc['rows'],doc.get('totals',{}))
     gross = number(result['amounts'].get('gross'))
+    result['warnings'][:0] = doc.get('merge_warnings',[])
     result['warnings'][:0] = list(linecheck.warnings(doc, gross))
     raw=doc.get('details',{}).get('bill_date','')
     invoice=doc.get('meta',{}).get('invoice','')
@@ -103,13 +117,13 @@ def assess(doc,master):
         result['warnings'].append('Check the printed bill date against the invoice month.')
     return dict(reports=reports,balance=result)
 
-def review_csv(doc,master):
+def review_csv(doc,master,near_expiry_months=6):
     meta=doc['meta']
     rows=doc['rows']
     if not rows:raise ValueError('Add a product first.')
     if not all(meta.get(k,'').strip() for k in ('company','invoice','month')) or not re.fullmatch(r'(0[1-9]|1[0-2])-[0-9]{4}',meta['month']):
         raise ValueError('Enter supplier, invoice number and month as MM-YYYY.')
-    analysis=assess(doc,master)
+    analysis=assess(doc,master,near_expiry_months)
     decisions=analysis['reports']
     balance=analysis['balance']
     details=doc.get('details',{}).copy()

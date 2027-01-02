@@ -32,32 +32,35 @@ The model selector and the completed-scan status indicate which path was used. L
 
 ### Auto · Local first
 
-- This is the default for employee workflows. It runs Tesseract first and sends a photo to OpenAI only when local OCR finds no rows, misses a required item column/value, has low confidence on key fields, or its estimated row count differs from the extracted rows.
+- This is the default for employee workflows. It runs Tesseract first and sends a photo to OpenAI when local OCR finds no rows, misses the supplier, invoice number, a required item column/value, has low confidence on required fields, finds a line arithmetic mismatch, or its estimated row count differs from the extracted rows.
 - To enable paid fallback, start with `Start-OpenAI.cmd` and provide the API key. Otherwise Auto uses local OCR only.
 - Automatic escalation makes at most one paid OCR attempt per scan and does not ask employees for per-photo confirmation. Rescanning can incur another charge. Use this mode only when your organization authorizes invoice uploads to OpenAI.
 - If OpenAI is not configured, Auto keeps the local result and reports when a fallback was unavailable. If the paid fallback fails, it keeps the local result and displays the failure.
+- Low confidence limited to batch, pack, or expiry stays local and flags those cells for review. Scheme lines are excluded from the simple quantity/rate/discount arithmetic fallback check.
 - Warnings about business meaning (for example, scheme/free quantities or a product-master conflict) do not by themselves trigger a paid scan. They still need operator review; OCR cannot establish their meaning.
 - Choose **Local · Tesseract** to guarantee that photos stay on the computer, or **GPT-6.1 Terra · Paid** to send every scan after confirmation.
 
 ## 3. Navigate and edit
 
 - Use the hamburger button in the top-left to collapse or reopen the navigation sidebar. On a narrow window it hides or shows the navigation panel.
-- The selected row's source crop stays visible while you scroll and edit. If a trustworthy row crop is unavailable, BillFlow shows the full source photo and labels that fallback. Use **Full photo** for additional context.
+- The selected row's source crop stays visible while you scroll and edit. For a combined invoice, each row identifies its source page and the crop follows that page's photo. If a trustworthy row crop is unavailable, BillFlow shows the full source photo and labels that fallback. Use **Full photo** for additional context.
 - The editable item grid has more vertical space. Scroll within it to reach additional rows; wide tables can scroll horizontally.
 
 ## 4. Prepare and add invoice photos
 
-Use an upright, complete, sharp, evenly lit image with the table and footer visible. JPG, JPEG, PNG, and WebP are supported. The queue accepts up to 60 unique files, each up to 40 MB; images must be under 55 megapixels.
+Use an upright, complete, sharp, evenly lit image with the table and footer visible. JPG, JPEG, PNG, and WebP are supported. Photos must have at least 1,600 pixels on the long side and 120 pixels on the short side; images must be under 55 megapixels. The queue accepts up to 60 unique files, each up to 40 MB.
 
-Add photos using **Add photos** or drag them into the page. Each photo is processed as a separate invoice page. The app does not merge pages or pair supplier and agency copies.
+Add photos using **Add photos** or drag them into the page. To scan one multi-page invoice, select 2–6 unscanned photos in the queue, choose **Combine selected as one invoice**, and arrange the page order before scanning. Do not combine separate invoices or supplier and agency copies.
 
 ## 5. Scan
 
-1. Select a queued invoice.
+1. Select a queued invoice. For a combined invoice, verify the page order before scanning.
 2. Leave **Auto · Local first** selected for automatic quality-based fallback, or choose Local/Paid to override it.
 3. Select **Scan invoice**, or **Scan queue** to process pending photos.
 4. In Auto mode, eligible photos may be sent to OpenAI without a per-photo prompt. In Paid mode, review the upload confirmation before accepting it.
-5. Wait for the scan to finish. Cloud queue processing stops on the first error. Read the error shown in the app; retry only if appropriate.
+5. Wait for each page scan and the merge to finish. If BillFlow cannot identify a unique grand-total page, choose the page that explicitly shows the grand total. Different detected grand totals or a printed page-number gap block the merge. When the bill has no printed page numbering, manually verify that all pages are present and ordered correctly. Cloud queue processing stops on the first error. Read the error shown in the app; retry only if appropriate.
+
+**Recheck saved scan** is unavailable for combined invoices. If you need to change their page order, use the page controls; BillFlow rebuilds the merge from the already scanned pages.
 
 If orientation is wrong, use **Rotate 90° & rescan**. A rescan can replace the in-memory draft and, in paid mode, may incur another API charge. Confirm before replacing edits.
 
@@ -99,9 +102,11 @@ For ordinary lines, the estimate is billed quantity × purchase rate × (1 − d
 
 ### Product master
 
-Select **Product master** to load a trusted XLSX, XLS, or UTF-8 CSV. Map its name, code, pack, HSN and, when available, batch columns. With batch mapped, BillFlow matches on normalized product name, pack, and batch. A missing invoice batch is flagged for verification. A new batch for an existing product and pack is flagged for confirmation; an existing batch is not added again. Suggestions do not replace supplier readings automatically. Disconnect the demo master before working with real invoices.
+Select **Product master** to load a trusted XLSX, XLS, or UTF-8 CSV. Map its name, code, pack, HSN and, when available, batch columns. BillFlow matches product codes on normalized name and pack, independent of batch, so a new batch can use the existing product code. The connected master and confirmed additions are stored in the local BillFlow user folder and restored when the service restarts. Select **Disconnect** to remove the saved master. Disconnect the demo master before working with real invoices.
 
-For a row marked **unmatched**, select **Add to master** beside the source preview. When a batch column is mapped, confirm the product name, master product code, pack, HSN and batch; HSN is optional. For a new batch, select **Add new batch**, verify the invoice batch and catalog details, then explicitly confirm. The entry is added to the in-session master and matching is refreshed. The supplier row and uploaded workbook remain unchanged. Additions are cleared when BillFlow stops; this workflow does not currently create an updated workbook or CSV.
+The product master is required for PharmaBytes export by default. Unmatched rows and unclear product/pack or HSN matches block export until the product is identified. If several master entries have the same name and pack, choose the verified code in **Confirm product from the master**. For an unmatched item, select **Add to master**, verify the product name, master code, pack, and HSN, then confirm. The supplier row and uploaded workbook remain unchanged.
+
+Use the **Export settings** in the left panel to set the near-expiry warning window (default 6 months) and, if appropriate, allow the supplier's invoice code instead of the master code for T4/T5. These preferences are saved in this browser. Supplier-code mode bypasses master matching, but still requires an invoice item code on every row.
 
 ## 7. Export
 
@@ -111,7 +116,9 @@ Select **Review CSV** to download a human-review file. It is marked `REVIEW ONLY
 
 ### PharmaBytes CSV
 
-Select **PharmaBytes CSV** only after checking all fields and totals. The app may block this draft for missing dates, unconfirmed visually uncertain values, arithmetic conflicts, or unconfirmed scheme/free-quantity cases.
+Select **PharmaBytes CSV** only after checking all fields and totals. The app blocks an item whose expiry month is before its purchase month. It warns for expiries within the configured window. The app may also block this draft for missing dates, unconfirmed product matches, unconfirmed visually uncertain values, arithmetic conflicts, or unconfirmed scheme/free-quantity cases.
+
+BillFlow records the supplier, invoice number, and April–March financial year locally after you confirm the download. A later export of the same invoice in that financial year asks for confirmation. The record survives a service restart; the same invoice number in a different financial year is treated separately.
 
 This is a provisional 34-column layout draft, not a verified live purchase import. Keep the Review CSV and original image. Do not post the draft to a live company without independently confirming the mapping and testing it safely.
 
@@ -121,7 +128,7 @@ The current provisional placements include:
 
 - Header field D uses the purchase date in DD-MM-YYYY. The printed bill date remains separate and determines the invoice month; these dates can be in different months.
 - Item field J represents expiry as `01-MM-YYYY`; review data keeps the printed MM-YY. The day `01` is a format convention, not the item's actual expiry day.
-- T4 and T5 repeat the supplier item code, not a master suggestion. T14 and T34 use the purchase rate. T15 defaults to zero, T20 follows row order, and F21 repeats the first discount. The selected-line options can override T15 or T20; these positions remain provisional.
+- T4 and T5 repeat the confirmed product-master code by default, or the supplier invoice code when that setting is enabled. T14 and T34 use the purchase rate. T15 defaults to zero, T20 follows row order, and F21 repeats the first discount. The selected-line options can override T15 or T20; these positions remain provisional.
 - T29/T30 and F29/F30 preserve local tax components only when the available values and checks support the placement. Drafts with IGST leave those tax positions blank because its placement is unverified. F24 retains the shown total before TDS, including a mismatch.
 - The scheme/free test draft combines confirmed deductions to reproduce the operator-confirmed taxable amount before GST. It does not infer the financial meaning of scheme descriptions. Free quantity is written only after confirming that billed quantity excludes free units and that the taxable amount agrees.
 

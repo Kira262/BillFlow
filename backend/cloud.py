@@ -9,10 +9,11 @@ from http.client import HTTPSConnection, HTTPException
 from . import dates, vision
 from .headings import FIELDS, LABELS
 from .money import FOOTER
+from .billing import grand_total_label, page_sequence
 
 MODEL = 'gpt-6.1-terra'
 HEADER = ('company','invoice','bill_label_and_date','purchase_label_and_date',
-          'supplier_code','purchase_number','gross_subtotal')
+          'supplier_code','purchase_number','gross_subtotal','grand_total_label','page_label')
 BAD_RESPONSE = 'Incomplete or invalid OCR result. Review the photo or use local OCR.'
 
 
@@ -73,6 +74,10 @@ the top Date on a purchase entry screen. Never substitute one for the other or u
 due date. Never add a day. Copy item expiry exactly as printed.
 Copy gross_subtotal only from an explicit gross or pre-discount subtotal for
 the whole page. Never use a net, taxable or grand total in its place.
+Copy grand_total_label only when the page explicitly shows Grand Total, Invoice
+Total, Net Payable, Amount Payable, Total Amt or Calc. Total. Leave it empty for
+subtotals and carried-forward amounts. Copy a printed page number and page count
+as page_label, such as "Page 2 of 6"; otherwise leave it empty.
 Map the visible table headings first. Put the printed heading for each key in headings.
 Read across each physical line using the printed column boundaries. First identify
 the batch. Trace every row horizontally from the batch to its amount.
@@ -188,6 +193,9 @@ def parse(result, slots=0):
     purchase = dates.find_purchase_date([header['purchase_label_and_date']],screen=True)
     details = dict(bill_date=bill,purchase_date=purchase,
                    supplier_code=header['supplier_code'],purchase_number=header['purchase_number'])
+    details['grand_total_label']=header['grand_total_label']
+    details['shows_grand_total']=grand_total_label(header['grand_total_label'])
+    details.update(page_sequence(header['page_label']))
     if header['gross_subtotal']:
         details['gross_subtotal'] = header['gross_subtotal']
     meta = dict(company=header['company'],invoice=header['invoice'],month=dates.month_of(bill))

@@ -3,9 +3,28 @@ import re
 from .dates import find_bill_date, find_purchase_date, month_of
 from . import grid, vision
 
+def grand_total_label(label):
+    return bool(re.search(
+        r'\b(?:grand\s*total|invoice\s*total|net\s*payable|amount\s*payable|total\s*amt|calc\.?\s*total)\b',
+        label,re.I))
+
+def page_sequence(label):
+    match=re.search(r'\bpage\s*(?:(?:no|number)\.?\s*)?[:#-]?\s*(\d{1,3})(?:\s*(?:of|/)\s*(\d{1,3}))?\b',
+                    label,re.I)
+    if not match:return {}
+    number=int(match[1])
+    count=int(match[2]) if match[2] else None
+    if number<1 or number>100 or count is not None and not number<=count<=100:return {}
+    result={'page_number':number}
+    if count is not None:result['page_count']=count
+    return result
+
 def detect_details(im,above,lines,rows,mode,meta):
     details={}
     totals={}
+    for line in lines:
+        details.update(page_sequence(' '.join(w['t'] for w in line)))
+        if details.get('page_number'):break
     bill_date = find_bill_date((' '.join(w['t'] for w in line) for line in above),
                                screen=mode=='screen grid')
     if bill_date:
@@ -16,6 +35,11 @@ def detect_details(im,above,lines,rows,mode,meta):
     if purchase:
         details['purchase_date'] = purchase
     if not rows:return details,totals
+    bottom=rows[-1]['band'][1]
+    label=next((' '.join(w['t'] for w in line) for line in lines
+                if grid.center(line)>bottom and grand_total_label(' '.join(w['t'] for w in line))),'')
+    details['grand_total_label']=label
+    details['shows_grand_total']=bool(label)
     for line in above:
         s=' '.join(w['t'] for w in line)
         bill=re.search(r'\b(?:Bill|Invoice)\s*(?:No|Number)\b[.:; |#-]*([\w/.-]*\d[\w/.-]*)',s,re.I)

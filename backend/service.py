@@ -1,20 +1,24 @@
-"""Loopback-only service. Images and workbook contents are never written to the server's disk."""
+"""Loopback-only service. Images and uploaded workbooks are never written to disk."""
 import json,secrets,threading,webbrowser
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
-from . import memory,packs,cloud,extract,review,vision,reference,money,pharmabytes,schemes
-from .master import Master
+from . import memory,history,packs,cloud,extract,review,vision,reference,money,pharmabytes,schemes,merge
+from .master import Master, norm as master_norm
 from .dates import parse_bill
 from urllib.parse import urlsplit,parse_qs
 
 ROOT=Path(__file__).resolve().parents[1]
 
 AUTO_REQUIRED_FIELDS=('name','qty','rate','printed')
-AUTO_OPTIONAL_FIELDS=('batch','pack','exp')
 
-def auto_escalation_reason(doc):
+def auto_escalation_reason(doc,check_header=True):
     rows=doc.get('rows') or []
     if not rows:return 'No item rows were detected.'
+    meta=doc.get('meta') or {}
+    if check_header and not meta.get('company','').strip():
+        return 'Could not identify the supplier.'
+    if check_header and not meta.get('invoice','').strip():
+        return 'Could not identify the invoice number.'
     fields=set(doc.get('fields') or ())
     for key in AUTO_REQUIRED_FIELDS:
         if key not in fields:return 'Could not identify the '+key.replace('_',' ')+' column.'
@@ -26,18 +30,26 @@ def auto_escalation_reason(doc):
             score=confidence.get(key)
             if isinstance(score,(int,float)) and score<70:
                 return f'Line {i} has low OCR confidence for {key.replace("_"," ")}.'
-        for key in AUTO_OPTIONAL_FIELDS:
-            score=confidence.get(key)
-            if key in fields and values.get(key) and isinstance(score,(int,float)) and score<70:
-                return f'Line {i} has low OCR confidence for {key.replace("_"," ")}.'
+        if schemes.fields(values):
+            continue
+        qty=money.number(values.get('qty',''))
+        rate=money.number(values.get('rate',''))
+        discount=money.number(values.get('discount','').strip().removesuffix('%') or '0')
+        amount=money.number(values.get('printed',''))
+        if qty is None or rate is None or discount is None or amount is None or discount>100:
+            return f'Line {i} has invalid quantity, rate, discount or line amount.'
+        if money.cash(qty*rate*(100-discount)/100)!=money.cash(amount):
+            return f'Line {i} quantity, rate, discount and line amount do not agree.'
     count=(doc.get('details') or {}).get('photo_lines')
     if isinstance(count,int) and count!=len(rows):
         return f'The photo appears to have {count} item lines; local OCR found {len(rows)}.'
     return ''
 
-def automatic_read(raw,turn=None):
+def automatic_read(raw,turn=None,check_header=True):
     try:
         doc=extract.extract(raw,turn)
+    except vision.ImageQualityError:
+        raise
     except ValueError as local_error:
         if not cloud.configured():raise
         try:
@@ -48,7 +60,7 @@ def automatic_read(raw,turn=None):
                      'message':'Auto mode used paid OCR because local OCR could not complete.'}
         return doc
 
-    reason=auto_escalation_reason(doc)
+    reason=auto_escalation_reason(doc,check_header)
     if not reason:
         doc['auto']={'route':'local','reason':'Local OCR passed the automatic quality checks.'}
         return doc
@@ -67,7 +79,7 @@ def automatic_read(raw,turn=None):
     return paid
 
 def make_server(prefer_cloud=False):
-    state={'master':Master(),'pending':None}
+    state={'master':Master.restore(),'pending':None}
     session=secrets.token_urlsafe(32)
     master_lock=threading.Lock()
     scan_lock=threading.Lock()
@@ -84,6 +96,11 @@ def make_server(prefer_cloud=False):
             self.send_header('Content-Length',str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+        def expiry_window(self):
+            raw=self.headers.get('X-BillFlow-Expiry-Window','6')
+            if not raw.isascii() or not raw.isdigit() or not 0<=int(raw)<=36:
+                raise ValueError('Near-expiry warning window must be from 0 to 36 months.')
+            return int(raw)
         def do_GET(self):
             files={'/':('index.html','text/html; charset=utf-8'),'/app.js':('app.js','text/javascript; charset=utf-8'),'/style.css':('style.css','text/css; charset=utf-8')}
             if self.headers.get('Host')!=host or self.path not in files:return self.reply(404,{})
@@ -96,11 +113,15 @@ def make_server(prefer_cloud=False):
                 path=urlsplit(self.path)
                 route=path.path
                 size=int(self.headers.get('Content-Length',0))
-                limit=64 if route.startswith('/master.') else 48 if route=='/recheck' else 40 if route=='/read' else 8
+                limit=64 if route.startswith('/master.') else 48 if route=='/recheck' else 40 if route=='/read' else 16 if route=='/merge' else 8
                 if not 0<=size<=limit*1024**2:return self.reply(413,{'error':f'Choose a file under {limit} MB.'})
                 payload=self.rfile.read(size)
                 if route.startswith('/memory/'):
                     return self.reply(200,memory.handle(route[8:],json.loads(payload)))
+                if route=='/history/record':
+                    data=json.loads(payload)
+                    history.record_export(data.get('supplier'),data.get('invoice'),data.get('purchaseDate'))
+                    return self.reply(200,{'recorded':True})
                 if route in ('/pharmabytes','/convert-review'):
                     doc=pharmabytes.from_review(payload) if route=='/convert-review' else json.loads(payload)
                     if route=='/convert-review':
@@ -119,9 +140,27 @@ def make_server(prefer_cloud=False):
                     scheme_test=self.headers.get('X-BillFlow-Scheme-Test')=='confirm'
                     if schemes.requires_test(doc) and not scheme_test:
                         return self.reply(422,{'needsSchemeTest':True,'error':'Confirm scheme/free quantity test draft.'})
-                    return self.reply(200,pharmabytes.draft(doc,scheme_test))
+                    supplier_codes=self.headers.get('X-BillFlow-Supplier-Codes')=='true'
+                    with master_lock:
+                        result=pharmabytes.draft(doc,scheme_test,state['master'],supplier_codes,self.expiry_window())
+                    if history.was_exported(doc['meta']['company'],doc['meta']['invoice'],
+                                            doc['details'].get('purchase_date','')):
+                        if self.headers.get('X-BillFlow-Duplicate')!='confirm':
+                            return self.reply(422,{'needsDuplicateConfirmation':True,
+                                'error':'This supplier invoice was already exported in this financial year. Confirm to export it again.'})
+                    return self.reply(200,result)
                 if route=='/reference':
                     return self.reply(200,reference.inspect(payload))
+                if route=='/merge':
+                    data=json.loads(payload)
+                    try:
+                        doc=merge.merge_pages(data.get('pages'),data.get('grand_total_page'))
+                    except merge.GrandTotalPageRequired as exc:
+                        return self.reply(422,{'needsGrandTotalPage':True,
+                            'candidatePages':exc.pages,'error':str(exc)})
+                    with master_lock:
+                        doc.update(review.assess(doc,state['master'],self.expiry_window()))
+                    return self.reply(200,doc)
                 if route=='/recheck':
                     from . import cellscan
                     n=int(self.headers.get('X-Photo-Bytes','0'))
@@ -132,7 +171,7 @@ def make_server(prefer_cloud=False):
                     try:
                         doc=cellscan.recheck(payload[:n],payload[n:])
                         packs.apply(doc)
-                        with master_lock:doc.update(review.assess(doc,state['master']))
+                        with master_lock:doc.update(review.assess(doc,state['master'],self.expiry_window()))
                         return self.reply(200,doc)
                     finally:scan_lock.release()
                 if route in ('/read','/sample20','/sample40'):
@@ -140,13 +179,17 @@ def make_server(prefer_cloud=False):
                     try:
                         turn=parse_qs(path.query).get('turn',['auto'])[0]
                         if turn not in ('0','1','2','3','auto'):raise ValueError('Choose the rotation again.')
+                        page_number=int(parse_qs(path.query).get('page',['1'])[0])
+                        if not 1<=page_number<=merge.MAX_PAGES:
+                            raise ValueError(f'Invoice page number must be from 1 to {merge.MAX_PAGES}.')
                         if route!='/read':
                             payload=(ROOT/'samples'/('sample-20-1.png' if route=='/sample20' else 'dense-40.png')).read_bytes()
                         engine=parse_qs(path.query).get('engine',['local'])[0]
                         if engine not in ('local','openai','auto'):raise ValueError('Choose an OCR engine.')
                         if engine=='auto':
                             if route!='/read':raise ValueError('Automatic OCR is available for invoice photos only.')
-                            doc=automatic_read(payload,None if turn=='auto' else int(turn))
+                            doc=automatic_read(payload,None if turn=='auto' else int(turn),
+                                               check_header=page_number==1)
                         elif engine=='openai':
                             if route!='/read' or self.headers.get('X-BillFlow-Cloud')!='confirm':
                                 return self.reply(403,{'error':'Confirm photo upload before OpenAI OCR.'})
@@ -154,7 +197,7 @@ def make_server(prefer_cloud=False):
                         else:
                             doc=extract.extract(payload,None if turn=='auto' else int(turn))
                         packs.apply(doc)
-                        with master_lock:doc.update(review.assess(doc,state['master']))
+                        with master_lock:doc.update(review.assess(doc,state['master'],self.expiry_window()))
                         return self.reply(200,doc)
                     finally:scan_lock.release()
                 with master_lock:
@@ -167,8 +210,19 @@ def make_server(prefer_cloud=False):
                         state['pending']=m
                     elif route=='/master/add':
                         data=json.loads(payload)
-                        result=state['master'].add(data)
+                        master=state['master']
+                        count=master.count
+                        result=master.add(data)
+                        try:master.save()
+                        except ValueError:
+                            if master.count>count:
+                                name=master_norm(data['name'])
+                                master.index[name].pop()
+                                if not master.index[name]:del master.index[name]
+                                master.count=count
+                            raise
                     elif route=='/disconnect':
+                        Master.clear_saved()
                         state.update(master=Master(),pending=None)
                         result={'count':0}
                     elif route=='/cancel':
@@ -182,12 +236,16 @@ def make_server(prefer_cloud=False):
                             if route=='/sheet':result=m.preview(data['sheet'])
                             else:
                                 result=m.apply(data['header'],data['mapping'])
+                                m.save()
                                 m.raw=None
                                 m.preview_rows=[]
                                 state.update(master=m,pending=None)
-                        elif route=='/assess':result=review.assess(data,state['master'])
-                        elif route=='/check':result=review.check(data['rows'],state['master'])
-                        elif route=='/csv':return self.reply(200,review.review_csv(data,state['master']),'text/csv; charset=utf-8')
+                        elif route=='/assess':result=review.assess(data,state['master'],self.expiry_window())
+                        elif route=='/check':
+                            result=review.check(data['rows'],state['master'],
+                                (data.get('details') or {}).get('purchase_date'),self.expiry_window())
+                        elif route=='/csv':
+                            return self.reply(200,review.review_csv(data,state['master'],self.expiry_window()),'text/csv; charset=utf-8')
                         else:return self.reply(404,{})
                 return self.reply(200,result)
             except (BrokenPipeError,ConnectionResetError):pass

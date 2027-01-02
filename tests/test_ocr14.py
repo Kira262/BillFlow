@@ -99,7 +99,7 @@ class Dates(TestCase):
         status,result=convert()
         self.assertEqual(status,422)
         self.assertTrue(result['needsBillDate'] and result['needsPurchaseDate'])
-        headers={'X-BillFlow-Date':'23/11/2026'}
+        headers={'X-BillFlow-Date':'23/11/2026','X-BillFlow-Supplier-Codes':'true'}
         self.assertEqual(convert(**headers)[0],422)
         headers['X-BillFlow-Purchase']='31-11-2026'
         self.assertEqual(convert(**headers)[0],400)
@@ -111,6 +111,15 @@ class Dates(TestCase):
 
 
 class Cloud(TestCase):
+    def test_total_and_printed_page_labels_are_retained(self):
+        data=mock_scan()
+        data['header']['grand_total_label']='Grand Total'
+        data['header']['page_label']='Page No: 2 of 6'
+        doc=cloud.parse(data)
+        self.assertTrue(doc['details']['shows_grand_total'])
+        self.assertEqual(doc['details']['page_number'],2)
+        self.assertEqual(doc['details']['page_count'],6)
+
     def test_uncertain_fields_are_retained_and_flagged(self):
         data=mock_scan()
         data['items'][0]['uncertain_fields']=['batch','printed']
@@ -167,8 +176,9 @@ class Cloud(TestCase):
         srv=test_local.LocalServer()
         srv.setUp()
         self.addCleanup(srv.doCleanups)
-        def post(route,body,consent=False):
+        def post(route,body,consent=False,extra=None):
             headers=dict(srv.h)
+            headers.update(extra or {})
             if consent:headers['X-BillFlow-Cloud']='confirm'
             status,data=srv.call('POST',route,body,headers)
             self.assertNotIn(b'fictional-test-token',data)
@@ -196,5 +206,6 @@ class Cloud(TestCase):
         self.assertNotIn('temperature',request)
         self.assertTrue(request['response_format']['json_schema']['strict'])
         self.assertIn('data:image/jpeg;base64,',request['messages'][1]['content'][0]['image_url']['url'])
-        self.assertEqual(post('/pharmabytes',json.dumps(doc))[0],200)
+        self.assertEqual(post('/pharmabytes',json.dumps(doc),False,
+                              {'X-BillFlow-Supplier-Codes':'true'})[0],200)
         connection.assert_called_once()

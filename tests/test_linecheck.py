@@ -24,7 +24,7 @@ def page(n=14, strips=3):
 
 def scan(im, n=12):
     out = BytesIO()
-    im.save(out, format='PNG')
+    im.resize((1800, 1040)).save(out, format='PNG')
     data = mock_scan()
     data['header']['gross_subtotal'] = '2,800.00'
     data['items'] = [dict(data['items'][0], batch=str(i), printed="180", cgst="2.5", sgst="2.5") for i in range(n)]

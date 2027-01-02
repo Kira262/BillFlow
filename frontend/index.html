@@ -31,8 +31,14 @@
 </select></label>
 <p class="fine" id="engineNote"></p>
 </div>
+<div class="engineBox">
+<label>Near-expiry warning (months)<input id="expiryWindow" type="number" min="0" max="36" step="1" value="6"></label>
+<label class="checkSetting"><input id="supplierCodes" type="checkbox"> Use supplier invoice codes for PharmaBytes T4/T5</label>
+<p class="fine">By default, connect a product master and select a confirmed match before export. These settings are saved in this browser.</p>
+</div>
 <input id="files" type="file" hidden multiple accept=".jpg,.jpeg,.webp,.png">
 <button class="wide primary" id="add"><svg><use href="#plus"/></svg>Add photos</button>
+<button class="wide" id="combine" disabled>Combine selected as one invoice</button>
 <button class="wide" id="run" disabled><svg><use href="#scan"/></svg>Scan queue</button>
 <div class="tools">
 <input id="referenceFile" type="file" hidden accept=".csv">
@@ -40,7 +46,7 @@
 </div>
 <input type="file" hidden id="priorReview" accept=".csv">
 <button id="convertReview" class="wide">Review → PharmaBytes CSV</button>
-<button id="manageMemory" class="wide">Saved corrections</button><div id="queue"></div>
+<button id="manageMemory" class="wide">Saved corrections</button><div id="pageOrder" hidden></div><div id="queue"></div>
 <div class="foot"><button class="wide" id="summary" disabled><svg><use href="#down"/></svg>Save summary</button>
 <p>Summary excludes file names, invoice values and master data.</p></div>
 </aside>
@@ -67,7 +73,7 @@
 <div><strong>Try a sample</strong><p>Samples always use local OCR.</p></div>
 <button id="demo20">20 items ↗</button><button id="demo40">40 items ↗</button>
 </div>
-<p class="fine">Review supplier bills, purchase printouts or purchase screen images. Each image is a separate record.</p>
+<p class="fine">Review single-page bills, or select 2–6 photos in the queue and combine them as one invoice.</p>
 </div>
 <div id="document" hidden>
 <div class="bar"><div class="fill"><small id="eyebrow"></small><h2 id="filename"></h2></div>
@@ -99,6 +105,7 @@
 </details>
 <div class="panel source">
 <div class="bar"><strong id="selected">Source for selected row</strong><div class="fill"></div><button id="zoom">Zoom</button><button id="prev">↑ Previous</button><button id="next">Next ↓</button><button id="addToMaster" class="primary" hidden>Add to master</button></div>
+<label id="masterChoiceLabel" hidden>Confirm product from the master<select id="masterChoice"></select></label>
 <div class="strip"><canvas id="band" role="img" aria-label="Source photo for the selected invoice row"></canvas></div>
 <div id="learned" class="bar" hidden></div><div id="alerts"></div>
 <details id="referenceFields">
@@ -123,8 +130,8 @@
 </main>
 </div>
 <dialog id="addMasterDialog">
-<div class="bar"><h2 class="fill" id="masterAddTitle">Add product to this session's master</h2><button id="cancelMasterAdd">Cancel</button></div>
-<p id="masterAddPrompt">Confirm the catalog details against the invoice or trusted product source. This does not change the supplier row or uploaded master file; the addition lasts until BillFlow stops.</p>
+<div class="bar"><h2 class="fill" id="masterAddTitle">Add product to the local master</h2><button id="cancelMasterAdd">Cancel</button></div>
+<p id="masterAddPrompt">Confirm the catalog details against the invoice or trusted product source. This does not change the supplier row or uploaded master file; the addition is saved locally.</p>
 <div class="cols">
 <label>Product name *<input id="newMasterName" maxlength="250" autocomplete="off"></label>
 <label>Master product code *<input id="newMasterCode" maxlength="250" autocomplete="off" placeholder="Enter confirmed master code"></label>
@@ -160,7 +167,7 @@
 <div id="config" hidden>
 <div class="cols"><label>Worksheet<select id="sheetNo"></select></label><label>Heading row<select id="headerNo"></select></label></div>
 <div class="cols" id="mapFields"></div>
-<p>With a mapped batch column, a matching product, pack, and batch can suggest a code. A new batch is never added without confirmation. HSN conflicts stop the suggestion.</p>
+<p>A product code matches on name and pack, independent of batch. Confirm a product when multiple master entries or an HSN conflict need review. The connected master and confirmed additions are kept locally until disconnected.</p>
 <button class="primary" id="apply">Connect master</button></div>
 <p id="mapStatus" role="status"></p>
 </dialog>

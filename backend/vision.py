@@ -5,6 +5,9 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageOps, ImageFilter
 
+class ImageQualityError(ValueError):
+    pass
+
 def engine():
     paths=[os.environ.get('BILLFLOW_TESSERACT'),shutil.which('tesseract')]
     for var in ['ProgramFiles','ProgramFiles(x86)','LOCALAPPDATA']:
@@ -16,8 +19,10 @@ def engine():
 def read_image(raw,turn=0):
     try:
         im=Image.open(io.BytesIO(raw),formats=['JPEG','PNG','WEBP'])
-        if im.width*im.height>55_000_000 or min(im.size)<120:
-            raise ValueError('Choose a photo at least 120 px across and under 55 megapixels.')
+        if im.width*im.height>55_000_000:
+            raise ImageQualityError('Choose a photo under 55 megapixels.')
+        if min(im.size)<120 or max(im.size)<1600:
+            raise ImageQualityError('Photo too small. Retake the photo or use a higher-resolution image with at least 1,600 px on the long side and 120 px on the short side.')
         im.draft('RGB',(2600,2600))
         im=ImageOps.exif_transpose(im)
         if im.mode in ['RGBA','LA','P']:

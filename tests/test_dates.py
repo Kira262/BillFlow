@@ -54,6 +54,27 @@ class DateTests(unittest.TestCase):
         self.assertTrue(any('expiry' in message for message in draft['warnings']))
         self.assertEqual(reference.load(draft['csv'].encode())[1][9],'')
 
+    def test_expired_item_blocks_export_and_near_expiry_window_is_configurable(self):
+        doc=sample()
+        doc['rows'][0]['values']['exp']='10-26'
+        with self.assertRaisesRegex(ValueError,'before the purchase month'):
+            pharmabytes.draft(doc)
+        doc['rows'][0]['values']['exp']='04-27'
+        self.assertTrue(any('within 6 months' in message for message in pharmabytes.draft(doc)['warnings']))
+        self.assertFalse(any('expires within' in message.lower()
+                             for message in pharmabytes.draft(doc,near_expiry_months=0)['warnings']))
+
+    def test_http_export_rejects_expired_item(self):
+        server=test_local.LocalServer()
+        server.setUp()
+        self.addCleanup(server.doCleanups)
+        doc=sample()
+        doc['rows'][0]['values']['exp']='10-26'
+        headers={**server.h,'X-BillFlow-Supplier-Codes':'true'}
+        status,body=server.call('POST','/pharmabytes',json.dumps(doc),headers)
+        self.assertEqual(status,400)
+        self.assertIn('before the purchase month',json.loads(body)['error'])
+
     def test_validator_checks_expiry_even_without_tax(self):
         doc=sample()
         doc['totals'].update(igst='9',cgst='0',sgst='0')
@@ -81,7 +102,7 @@ class DateTests(unittest.TestCase):
         status,body=server.call('POST','/convert-review',buf.getvalue(),server.h)
         self.assertEqual(status,422)
         self.assertTrue(json.loads(body)['needsBillDate'])
-        headers={**server.h,'X-BillFlow-Date':'23/11/2026'}
+        headers={**server.h,'X-BillFlow-Date':'23/11/2026','X-BillFlow-Supplier-Codes':'true'}
         status,body=server.call('POST','/convert-review',buf.getvalue(),headers)
         self.assertEqual(status,200)
         rows=reference.load(json.loads(body)['csv'].encode())

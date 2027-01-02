@@ -1,8 +1,12 @@
 """Local only, read-only product master and conservative code suggestions."""
+from contextlib import closing
 from io import BytesIO, StringIO
 import csv
+import json
+import os
 from pathlib import Path
 import re
+import sqlite3
 from collections import defaultdict
 from zipfile import ZipFile
 import unicodedata
@@ -17,6 +21,12 @@ ALIASES = {
 }
 def norm(x):
     return ' '.join(unicodedata.normalize('NFC',x).upper().split())
+
+
+def db_path():
+    folder=Path(os.getenv('LOCALAPPDATA') or Path.home()/'.local'/'share')
+    return folder/'BillFlow'/'master.sqlite3'
+
 
 def celltext(val, fmt=''):
     if val is None:
@@ -61,6 +71,58 @@ class Master:
         self.suffix=suffix
         if not self.sheets: raise ValueError('No sheets found.')
         return self.preview(0)
+
+    @classmethod
+    def restore(cls):
+        master=cls()
+        path=db_path()
+        if not path.exists():return master
+        try:
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute('CREATE TABLE IF NOT EXISTS product_master (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL)')
+                stored=db.execute('SELECT payload FROM product_master WHERE id=1').fetchone()
+            if not stored:return master
+            payload=json.loads(stored[0])
+            if (not isinstance(payload,dict) or type(payload.get('has_batch')) is not bool
+                    or not isinstance(payload.get('items'),list)):
+                raise ValueError('Saved product master is invalid. Select a trusted master again.')
+            index=defaultdict(list)
+            for item in payload['items']:
+                if (not isinstance(item,dict) or set(item)!=set(COLUMNS)
+                        or any(not isinstance(item[k],str) for k in COLUMNS)
+                        or not item['name'] or not item['code']):
+                    raise ValueError('Saved product master is invalid. Select a trusted master again.')
+                index[norm(item['name'])].append(item)
+            master.index=index
+            master.count=sum(len(items) for items in index.values())
+            master.has_batch=payload['has_batch']
+            return master
+        except (sqlite3.Error,OSError,json.JSONDecodeError) as exc:
+            raise ValueError('Cannot restore the local product master. Check the BillFlow user folder.') from exc
+
+    def save(self):
+        if self.index is None:
+            raise ValueError('Load and connect a product master before saving it.')
+        items=[item for entries in self.index.values() for item in entries]
+        payload=json.dumps({'has_batch':self.has_batch,'items':items},ensure_ascii=False)
+        path=db_path()
+        try:
+            path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute('CREATE TABLE IF NOT EXISTS product_master (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL)')
+                db.execute('INSERT OR REPLACE INTO product_master(id,payload) VALUES(1,?)',(payload,))
+        except (sqlite3.Error,OSError) as exc:
+            raise ValueError('Cannot save the local product master. Check the BillFlow user folder.') from exc
+
+    @staticmethod
+    def clear_saved():
+        path=db_path()
+        if not path.exists():return
+        try:
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute('DELETE FROM product_master WHERE id=1')
+        except (sqlite3.Error,OSError) as exc:
+            raise ValueError('Cannot clear the local product master. Check the BillFlow user folder.') from exc
 
     def rows(self, num):
         if self.suffix=='.csv':
@@ -118,23 +180,29 @@ class Master:
         self.index=result
         return dict(count=self.count,names=len(result),has_batch=self.has_batch)
 
-    def suggest(self,row):
+    def suggest(self,row,selected_code=''):
         if self.index is None:return {'match':'no master'}
         same=self.index.get(norm(row['name']),[])
         if not same:return {'match':'unmatched'}
         if not row['pack'] or not any(r['pack'] for r in same):return {'match':'verify pack'}
         exact=[r for r in same if norm(r['pack']).replace(' ','')==norm(row['pack']).replace(' ','')]
         if not exact:return {'match':'pack mismatch'}
-        if self.has_batch:
-            batch=norm(row.get('batch') or '').replace(' ','')
-            if not batch:return {'match':'verify batch'}
-            exact_batch=[r for r in exact if norm(r['batch']).replace(' ','')==batch]
-            if not exact_batch:return {'match':'new batch'}
-            exact=exact_batch
-        if len(exact)>1:return {'match':'ambiguous'}
-        r=exact[0]
-        if r['hsn'] and row['hsn'] and r['hsn']!=row['hsn']:return {'match':'HSN conflict'}
-        return dict(match='suggestion',master_code=r['code'],master_hsn=r['hsn'])
+        products={}
+        for item in exact:
+            products.setdefault((norm(item['code']),norm(item['hsn'])),item)
+        choices=[dict(code=item['code'],pack=item['pack'],hsn=item['hsn'])
+                 for item in products.values()]
+        if selected_code:
+            chosen=next((item for item in products.values() if item['code']==selected_code),None)
+            if not chosen:return dict(match='invalid selection',choices=choices)
+            conflict=bool(chosen['hsn'] and row['hsn'] and chosen['hsn']!=row['hsn'])
+            return dict(match='selected',master_code=chosen['code'],master_hsn=chosen['hsn'],
+                        master_issue='HSN conflict' if conflict else '',choices=choices)
+        if len(products)>1:return dict(match='ambiguous',choices=choices)
+        item=next(iter(products.values()))
+        if item['hsn'] and row['hsn'] and item['hsn']!=row['hsn']:
+            return dict(match='HSN conflict',master_hsn=item['hsn'],choices=choices)
+        return dict(match='suggestion',master_code=item['code'],master_hsn=item['hsn'])
 
     def add(self, entry):
         if self.index is None:

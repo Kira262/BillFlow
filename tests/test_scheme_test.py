@@ -105,7 +105,8 @@ class Schemes(unittest.TestCase):
             status,result=srv.call('POST',route,body,srv.h)
             self.assertEqual(status,422)
             self.assertTrue(json.loads(result)['needsSchemeTest'])
-            status,result=srv.call('POST',route,body,dict(srv.h,**{'X-BillFlow-Scheme-Test':'confirm'}))
+            status,result=srv.call('POST',route,body,dict(srv.h,**{
+                'X-BillFlow-Scheme-Test':'confirm','X-BillFlow-Supplier-Codes':'true'}))
             self.assertEqual(status,200)
             self.assertTrue(json.loads(result)['schemeTest'])
             status,_=srv.call('POST',route,body,srv.h)

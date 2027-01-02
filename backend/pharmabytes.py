@@ -2,7 +2,7 @@
 import csv
 import io
 import re
-from .dates import parse_bill, pharmabytes_expiry
+from .dates import expiry_month, parse_bill, pharmabytes_expiry
 from decimal import Decimal as D, localcontext
 from .money import number, cash, FOOTER
 from .reference import ZEROS, PLACES, MARKERS, load
@@ -49,7 +49,8 @@ def from_review(payload):
         if None in row or None in row.values() or row['status']!='REVIEW ONLY' or any(row.get(k)!=first.get(k) for k in keys):
             raise ValueError('Choose one invoice with matching header and footer data.')
     return dict(meta=first,details=first,rows=[
-                    dict(values=r,uncertain_fields=[key for key in r.get('ocr_uncertain_fields','').split('|') if key])
+                    dict(values=r,master_selection=r.get('master_code',''),
+                         uncertain_fields=[key for key in r.get('ocr_uncertain_fields','').split('|') if key])
                     for r in rows],
                 totals={k:first.get('bill_'+k,'').removeprefix("'") for k in FOOTER})
 
@@ -57,12 +58,14 @@ def has_item_values(line):
     return any(value is not None and str(value).strip()
                for value in line['values'].values())
 
-def draft(doc, scheme_test=False):
+def draft(doc, scheme_test=False, master=None, supplier_codes=None, near_expiry_months=6):
+    if type(near_expiry_months) is not int or not 0<=near_expiry_months<=36:
+        raise ValueError('Near-expiry warning window must be from 0 to 36 months.')
     with localcontext() as ctx:
         ctx.prec=56
-        return build(doc,scheme_test)
+        return build(doc,scheme_test,master,supplier_codes,near_expiry_months)
 
-def build(doc,scheme_test=False):
+def build(doc,scheme_test=False,master=None,supplier_codes=None,near_expiry_months=6):
     rows=[line for line in doc['rows'] if has_item_values(line)]
     doc={**doc,'rows':rows}
     notes=[]
@@ -80,6 +83,7 @@ def build(doc,scheme_test=False):
     purchase = parse_bill(doc['details'].get('purchase_date'))
     if not purchase:
         raise ValueError('Enter the purchase date (DD-MM-YYYY). BillFlow cannot infer a day or substitute the bill date.')
+    purchase_month=purchase.year*12+purchase.month
     date = purchase.strftime('%d-%m-%Y')
     out=[record('H',{3:meta['invoice'],4:date})]
     foot=doc.get('totals',{})
@@ -159,11 +163,31 @@ def build(doc,scheme_test=False):
         else:split_total=None
         if num(v,'sale_rate') not in (None,r):warn('Sale rate differs. T14 and T34 use purchase rate only.')
         try:
-            expiry=pharmabytes_expiry(v.get('exp'))
+            expiry_month_value=expiry_month(v.get('exp'))
         except ValueError:
             raise ValueError(f'Check expiry on line {idx}. Use MM-YY.') from None
+        expiry=''
+        if expiry_month_value:
+            expiry_mm,expiry_yy=map(int,expiry_month_value.split('-'))
+            expiry_index=(2000+expiry_yy)*12+expiry_mm
+            month_difference=expiry_index-purchase_month
+            if month_difference<0:
+                raise ValueError(f'Expiry on line {idx} is before the purchase month. Do not export expired stock.')
+            expiry=pharmabytes_expiry(expiry_month_value)
+            if month_difference<=near_expiry_months:
+                warn(f'Line {idx}: expires within {near_expiry_months} months of the purchase month.')
         if not expiry:warn('Missing expiry dates remain blank. Check the original bill.')
-        code=v.get('item_code','')
+        if supplier_codes is None:
+            code=v.get('item_code','')
+        elif supplier_codes:
+            code=v.get('item_code','')
+            if not code:
+                raise ValueError(f'Enter the supplier item code on line {idx}, or connect a product master.')
+        else:
+            match=master.suggest(v,line.get('master_selection','')) if master else {'match':'no master'}
+            if match.get('match') not in ('suggestion','selected') or not match.get('master_code'):
+                raise ValueError(f'Select a confirmed product from the master on line {idx} before PharmaBytes export.')
+            code=match['master_code']
         if not code or not v.get('hsn'):warn('Missing item codes or HSNs stay blank. Master suggestions are excluded.')
         if not all(v.get(k) for k in ('batch','exp','pack','manufacturer','mrp')):warn('Some item details are blank.')
         repeat=line.get('repeat_rate','') or v.get('pharmabytes_t15','') or '0'
@@ -216,4 +240,6 @@ def build(doc,scheme_test=False):
     csv.writer(stream,delimiter=',',quoting=csv.QUOTE_MINIMAL,lineterminator='\r\n').writerows(out)
     data=stream.getvalue()
     assert load(data.encode())==out
-    return dict(csv=data,purchaseDate=date,invoice=meta['invoice'],warnings=notes,items=len(rows),schemeTest=bool(test_lines))
+    if supplier_codes:warn('Supplier invoice item codes are used for PharmaBytes T4/T5.')
+    return dict(csv=data,purchaseDate=date,supplier=meta['company'],invoice=meta['invoice'],
+                warnings=notes,items=len(rows),schemeTest=bool(test_lines))
