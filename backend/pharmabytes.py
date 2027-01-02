@@ -80,9 +80,10 @@ def build(doc,scheme_test=False,master=None,supplier_codes=None,near_expiry_mont
         raise ValueError('Enter the full printed bill date (DD/MM/YYYY). A purchase date or month alone cannot be used.')
     if meta.get('month','').strip() and parsed.strftime('%m-%Y') != meta['month'].strip():
         raise ValueError('Bill date and invoice month disagree. Check the printed bill date before export.')
-    purchase = parse_bill(doc['details'].get('purchase_date'))
-    if not purchase:
-        raise ValueError('Enter the purchase date (DD-MM-YYYY). BillFlow cannot infer a day or substitute the bill date.')
+    purchase_raw=doc['details'].get('purchase_date','').strip()
+    purchase=parse_bill(purchase_raw) if purchase_raw else parsed
+    if purchase_raw and not purchase:
+        raise ValueError('Enter a valid purchase date (DD-MM-YYYY), or leave it blank to use the bill date.')
     purchase_month=purchase.year*12+purchase.month
     date = purchase.strftime('%d-%m-%Y')
     out=[record('H',{3:meta['invoice'],4:date})]
@@ -98,7 +99,6 @@ def build(doc,scheme_test=False,master=None,supplier_codes=None,near_expiry_mont
     total=num(foot,'total')
     interstate=bool(ia)
     gross=net=D(0)
-    conflicts=[]
     split_total=rounded_total=D(0)
     split=False
     # The reference allows T15 to be zero or the rate and T20 to differ
@@ -148,8 +148,7 @@ def build(doc,scheme_test=False,master=None,supplier_codes=None,near_expiry_mont
         shown=num(v,'printed')
         if shown not in (None,taxable):
             if abs(shown-taxable)>D('.01'):
-                conflicts.append(str(idx))
-            warn('A printed line amount differs from the discounted calculation. T28 uses the calculation.')
+                warn(f'Line {idx}: printed amount differs from the discounted calculation. T28 uses the calculation.')
         a,b,i,g=[num(v,k) for k in ('cgst','sgst','igst','gst')]
         if i or ia:
             interstate=True
@@ -177,18 +176,8 @@ def build(doc,scheme_test=False,master=None,supplier_codes=None,near_expiry_mont
             if month_difference<=near_expiry_months:
                 warn(f'Line {idx}: expires within {near_expiry_months} months of the purchase month.')
         if not expiry:warn('Missing expiry dates remain blank. Check the original bill.')
-        if supplier_codes is None:
-            code=v.get('item_code','')
-        elif supplier_codes:
-            code=v.get('item_code','')
-            if not code:
-                raise ValueError(f'Enter the supplier item code on line {idx}, or connect a product master.')
-        else:
-            match=master.suggest(v,line.get('master_selection','')) if master else {'match':'no master'}
-            if match.get('match') not in ('suggestion','selected') or not match.get('master_code'):
-                raise ValueError(f'Select a confirmed product from the master on line {idx} before PharmaBytes export.')
-            code=match['master_code']
-        if not code or not v.get('hsn'):warn('Missing item codes or HSNs stay blank. Master suggestions are excluded.')
+        code=v.get('item_code','')
+        if not code or not v.get('hsn'):warn('Missing item codes or HSNs stay blank.')
         if not all(v.get(k) for k in ('batch','exp','pack','manufacturer','mrp')):warn('Some item details are blank.')
         repeat=line.get('repeat_rate','') or v.get('pharmabytes_t15','') or '0'
         order=line.get('source_order','') or v.get('pharmabytes_t20','') or str(idx)
@@ -200,8 +189,6 @@ def build(doc,scheme_test=False,master=None,supplier_codes=None,near_expiry_mont
         out.append(record('T',{4:code,5:code,6:v['name'],7:v.get('pack'),8:v.get('manufacturer'),
             9:v.get('batch'),10:expiry,14:r,15:r if repeat=='1' else D(0),17:num(v,'mrp'),20:D(order),21:q,22:free,
             23:pct,24:discount,27:hsn_text(v.get('hsn')),28:taxable,29:a,30:b,34:r}))
-    if conflicts:
-        raise ValueError('Check quantity, rate, discount and printed amount on lines '+', '.join(conflicts[:12])+'. The draft would replace the printed amount.')
     if None not in (total,adj,ca,sa,ia):
         gap=cash(net+ca+sa+ia+adj+(num(foot,'other',signed=True) or D(0))-total)
         if abs(gap)>D('1.00'):
@@ -240,6 +227,6 @@ def build(doc,scheme_test=False,master=None,supplier_codes=None,near_expiry_mont
     csv.writer(stream,delimiter=',',quoting=csv.QUOTE_MINIMAL,lineterminator='\r\n').writerows(out)
     data=stream.getvalue()
     assert load(data.encode())==out
-    if supplier_codes:warn('Supplier invoice item codes are used for PharmaBytes T4/T5.')
+    warn('Supplier invoice item codes are used for PharmaBytes T4/T5.')
     return dict(csv=data,purchaseDate=date,supplier=meta['company'],invoice=meta['invoice'],
                 warnings=notes,items=len(rows),schemeTest=bool(test_lines))

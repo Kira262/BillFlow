@@ -27,6 +27,21 @@ class Draft(unittest.TestCase):
         d['rows']=[dict(values={'name':' ','qty':''})]
         with self.assertRaisesRegex(ValueError,'1 to 500 items'):
             pb.draft(d)
+    def test_missing_purchase_date_falls_back_to_bill_date(self):
+        d=sample()
+        d['details'].pop('purchase_date')
+        d['rows'][0]['values']['exp']='06-28'
+        result=pb.draft(d)
+        rows=reference.load(result['csv'].encode())
+        self.assertEqual(result['purchaseDate'],'23-11-2026')
+        self.assertEqual(rows[0][3],'23-11-2026')
+    def test_printed_amount_mismatch_is_warning_not_export_error(self):
+        d=sample()
+        d['rows'][0]['values']['printed']='175'
+        result=pb.draft(d)
+        rows=reference.load(result['csv'].encode())
+        self.assertEqual(rows[1][27],'180')
+        self.assertTrue(any('Line 1: printed amount differs' in warning for warning in result['warnings']))
     def test_shape(self):
         d=sample()
         r=reference.inspect(pb.draft(d)['csv'].encode())
@@ -91,19 +106,16 @@ class Draft(unittest.TestCase):
         doc['totals'].update(total='378',cgst='9',sgst='9')
         rows=reference.load(pb.draft(doc,master=master,supplier_codes=False)['csv'].encode())
         self.assertEqual([row[3:5] for row in rows[1:-1]],
-                         [['000067','000067'],['000068','000068']])
+                         [['SUP-9','SUP-9'],['SUP-10','SUP-10']])
         source=b'Name,Code,Pack,HSN\nWidget,000067,10 TAB,12345678\nWidget,000068,10 TAB,12345678\n'
         master=Master()
         preview=master.load(source,'.csv')
         master.apply(0,preview['guesses'][0])
         doc=sample()
         doc['rows'][0]['values'].update(name='Widget',item_code='SUP-9',pack='10TAB',hsn='12345678')
-        with self.assertRaisesRegex(ValueError,'Select a confirmed product'):
-            pb.draft(doc,master=master,supplier_codes=False)
-        doc['rows'][0]['master_selection']='000068'
         rows=reference.load(pb.draft(doc,master=master,supplier_codes=False)['csv'].encode())
-        self.assertEqual(rows[1][3:5],['000068','000068'])
-    def test_http_export_writes_master_code_to_t4_and_t5(self):
+        self.assertEqual(rows[1][3:5],['SUP-9','SUP-9'])
+    def test_http_export_writes_supplier_item_code_to_t4_and_t5(self):
         server=test_local.LocalServer()
         server.setUp()
         self.addCleanup(server.doCleanups)
@@ -119,7 +131,7 @@ class Draft(unittest.TestCase):
         code,data=server.call('POST','/pharmabytes',json.dumps(doc),server.h)
         self.assertEqual(code,200)
         rows=reference.load(json.loads(data)['csv'].encode())
-        self.assertEqual(rows[1][3:5],['000067','000067'])
+        self.assertEqual(rows[1][3:5],['SUP-9','SUP-9'])
     def test_export_history_confirmation_survives_server_restart(self):
         server=test_local.LocalServer()
         server.setUp()
@@ -148,14 +160,10 @@ class Draft(unittest.TestCase):
         code,body=second.call('POST','/pharmabytes',json.dumps(doc),second_headers)
         self.assertEqual(code,200)
         self.assertEqual(json.loads(body)['csv'],result['csv'])
-    def test_default_export_requires_a_product_master_or_invoice_code_setting(self):
+    def test_default_export_uses_supplier_item_code_without_a_product_master(self):
         server=test_local.LocalServer()
         server.setUp()
         self.addCleanup(server.doCleanups)
         doc=sample()
         code,body=server.call('POST','/pharmabytes',json.dumps(doc),server.h)
-        self.assertEqual(code,400)
-        self.assertIn('confirmed product',json.loads(body)['error'])
-        headers={**server.h,'X-BillFlow-Supplier-Codes':'true'}
-        code,body=server.call('POST','/pharmabytes',json.dumps(doc),headers)
         self.assertEqual(code,200)

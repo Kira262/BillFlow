@@ -59,7 +59,10 @@ class Dates(TestCase):
                 self.assertTrue(all(len(row)==34 for row in (h,t,f)))
 
     def test_missing_or_invalid_purchase_does_not_fall_back(self):
-        for text in ('','11-26','2026-11','31-11-26','29-02-2027'):
+        doc=sample()
+        doc['details']['purchase_date']=''
+        self.assertTrue(pharmabytes.draft(doc)['purchaseDate'])
+        for text in ('11-26','2026-11','31-11-26','29-02-2027'):
             doc=sample()
             doc['details']['purchase_date']=text
             with self.assertRaisesRegex(ValueError,'purchase date'):
@@ -98,15 +101,12 @@ class Dates(TestCase):
             return status,json.loads(body)
         status,result=convert()
         self.assertEqual(status,422)
-        self.assertTrue(result['needsBillDate'] and result['needsPurchaseDate'])
+        self.assertTrue(result['needsBillDate'])
+        self.assertFalse(result.get('needsPurchaseDate',False))
         headers={'X-BillFlow-Date':'23/11/2026','X-BillFlow-Supplier-Codes':'true'}
-        self.assertEqual(convert(**headers)[0],422)
-        headers['X-BillFlow-Purchase']='31-11-2026'
-        self.assertEqual(convert(**headers)[0],400)
-        headers['X-BillFlow-Purchase']='28-11-2026'
         status,result=convert(**headers)
         self.assertEqual(status,200)
-        self.assertEqual(reference.load(result['csv'].encode())[0][3],'28-11-2026')
+        self.assertEqual(reference.load(result['csv'].encode())[0][3],'23-11-2026')
         self.assertEqual(convert()[0],422)
 
 

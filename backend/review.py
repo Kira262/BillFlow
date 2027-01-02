@@ -109,8 +109,6 @@ def assess(doc,master,near_expiry_months=6):
         result['warnings'].append('Check the mix of upper and lower case letters in the invoice number.')
     if any(c.get('key') in ('_unknown','_duplicate') for c in doc.get('layout',[])):
         result['warnings'].append('Check unmapped or duplicate columns under Source headings.')
-    if not parse_bill(doc.get('details',{}).get('purchase_date')):
-        result['warnings'].append('Enter the purchase date (DD-MM-YYYY) before PharmaBytes export.')
     if not month_of(raw):
         result['warnings'].append('Enter the full printed bill date before PharmaBytes export.')
     elif month_of(raw)!=doc.get('meta',{}).get('month',''):

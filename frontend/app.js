@@ -3,11 +3,11 @@ const $=id=>document.getElementById(id);
 function node(tag,text,cls){const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n}
 const jobs=[];
 let active=null,busy=false,masterBusy=false,columns=[],labels={},masterCount=0,masterBatch=false,info=null,config=null;
-let nearExpiryMonths=6,supplierCodeMode=false;
+let nearExpiryMonths=6;
 let sourceImage=null,sourcePage=null,sourceJob=null,sourceLoading=false,viewId=0;
 function notice(text=''){$('message').textContent=text;$('message').hidden=!text}
 function preferenceHeaders(){
- return {'X-BillFlow-Expiry-Window':String(nearExpiryMonths),'X-BillFlow-Supplier-Codes':supplierCodeMode?'true':'false'}
+ return {'X-BillFlow-Expiry-Window':String(nearExpiryMonths)}
 }
 async function api(path,body={},binary=false,extraHeaders={}){
  const res=await fetch('/'+path,{method:'POST',headers:{...preferenceHeaders(),...extraHeaders,'X-BillFlow':document.querySelector('meta[name=session]').content},body:body instanceof Blob?body:JSON.stringify(body)});
@@ -843,14 +843,11 @@ window.addEventListener('beforeunload',e=>{if(jobs.some(j=>j.dirty)){e.preventDe
 async function init(){
  try{
   const savedWindow=localStorage.getItem('billflow.expiryWarningMonths');
-  const savedSupplierMode=localStorage.getItem('billflow.supplierCodeMode');
   if(savedWindow!==null){
    if(!/^(?:0|[1-9][0-9]?)$/.test(savedWindow)||Number(savedWindow)>36)throw Error('Saved expiry warning setting is invalid. Choose a value from 0 to 36 months.');
    nearExpiryMonths=Number(savedWindow);
   }
-  supplierCodeMode=savedSupplierMode==='true';
   $('expiryWindow').value=String(nearExpiryMonths);
-  $('supplierCodes').checked=supplierCodeMode;
  }catch(e){notice(e.message)}
  $('expiryWindow').onchange=()=>{
   const value=$('expiryWindow').valueAsNumber;
@@ -859,12 +856,6 @@ async function init(){
   catch(e){notice('Cannot save the expiry warning setting in this browser. '+e.message);return}
   nearExpiryMonths=value;notice();
   if(active?.doc)refreshAssessments().catch(error=>notice(error.message));
- };
- $('supplierCodes').onchange=()=>{
-  const value=$('supplierCodes').checked;
-  try{localStorage.setItem('billflow.supplierCodeMode',String(value))}
-  catch(e){$('supplierCodes').checked=supplierCodeMode;notice('Cannot save the item-code setting in this browser. '+e.message);return}
-  supplierCodeMode=value;
  };
  queue();
  try{
@@ -976,8 +967,8 @@ async function downloadDraft(route,source){
      headers['X-BillFlow-Duplicate']='confirm';
      continue;
     }
-    if(route!=='convert-review'||!(err.needsBillDate||err.needsPurchaseDate))throw err;
-    for(const [needed,key,label] of [[err.needsBillDate,'X-BillFlow-Date','printed bill date'],[err.needsPurchaseDate,'X-BillFlow-Purchase','purchase date']]){
+    if(route!=='convert-review'||!err.needsBillDate)throw err;
+    for(const [needed,key,label] of [[err.needsBillDate,'X-BillFlow-Date','printed bill date']]){
      if(!needed)continue;
      if(headers[key])throw err;
      const value=prompt('Enter the '+label+' (DD-MM-YYYY) for this conversion. The saved review stays unchanged.');
@@ -991,7 +982,7 @@ async function downloadDraft(route,source){
   const message=[(result.schemeTest?'PharmaBytes SCHEME/FREE TEST draft · ':'PharmaBytes CSV draft · ')+result.items+' items · 34 columns',
    'OCR can be wrong. Check product, batch, expiry, quantity, prices, tax and totals against the photo before using this unverified draft.',
    'Purchase date · '+result.purchaseDate+' · Column J uses 01-MM-YYYY for item expiry.',
-   supplierCodeMode?'Supplier invoice item codes will be used for T4/T5.':'T4/T5 use the confirmed product-master code.',
+   'Supplier invoice item codes will be used for T4/T5.',
    'T15 defaults to zero and T20 to row order unless overridden. F21 uses the first discount.',
    ...result.warnings,'Download this draft?'].join('\n\n');
   if(!confirm(message))return;
@@ -1002,15 +993,9 @@ async function downloadDraft(route,source){
  }catch(e){notice(e.message);alert(e.message)}
 }
 $('pharmabytes').onclick=()=>{
- if(!masterCount&&!supplierCodeMode)return notice('Connect a product master or enable supplier invoice codes in Export settings.');
  if(!$('billDate').value.trim()){
   notice('Enter the full printed bill date before PharmaBytes export.');
   $('billDate').focus();
-  return;
- }
- if(!$('purchaseDate').value.trim()){
-  notice('Enter the purchase date (DD-MM-YYYY) before PharmaBytes export.');
-  $('purchaseDate').focus();
   return;
  }
  return downloadDraft('pharmabytes',payload(active.doc))

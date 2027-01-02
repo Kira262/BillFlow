@@ -33,8 +33,7 @@
 </div>
 <div class="engineBox">
 <label>Near-expiry warning (months)<input id="expiryWindow" type="number" min="0" max="36" step="1" value="6"></label>
-<label class="checkSetting"><input id="supplierCodes" type="checkbox"> Use supplier invoice codes for PharmaBytes T4/T5</label>
-<p class="fine">By default, connect a product master and select a confirmed match before export. These settings are saved in this browser.</p>
+<p class="fine">PharmaBytes T4/T5 use supplier invoice item codes. Product master selection is not required.</p>
 </div>
 <input id="files" type="file" hidden multiple accept=".jpg,.jpeg,.webp,.png">
 <button class="wide primary" id="add"><svg><use href="#plus"/></svg>Add photos</button>
@@ -93,7 +92,7 @@
 <label>Bill date<input id="billDate" autocomplete="off" placeholder="DD/MM/YYYY" maxlength="24"></label>
 <label>Purchase date<input id="purchaseDate" autocomplete="off" placeholder="DD-MM-YYYY" maxlength="24"></label>
 <label>Invoice month<input id="month" autocomplete="off" placeholder="MM-YYYY"></label>
-<p class="fine">The draft uses the purchase date. Invoice month follows the bill date. Review expiry as MM-YY. PharmaBytes column J uses 01-MM-YYYY.</p>
+<p class="fine">The draft uses the purchase date when present, otherwise the bill date. Invoice month follows the bill date. Review expiry as MM-YY. PharmaBytes column J uses 01-MM-YYYY.</p>
 </div>
 <details class="panel account" id="totalsPanel">
 <summary><span>Bill details &amp; totals</span><span id="balanceLine" aria-live="polite"></span></summary>

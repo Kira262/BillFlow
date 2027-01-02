@@ -128,7 +128,6 @@ def make_server(prefer_cloud=False):
                         missing={}
                         for field,header,flag in (
                             ('bill_date','X-BillFlow-Date','needsBillDate'),
-                            ('purchase_date','X-BillFlow-Purchase','needsPurchaseDate')
                         ):
                             if parse_bill(doc['details'].get(field)):continue
                             supplied=self.headers.get(header,'')
@@ -144,7 +143,7 @@ def make_server(prefer_cloud=False):
                     with master_lock:
                         result=pharmabytes.draft(doc,scheme_test,state['master'],supplier_codes,self.expiry_window())
                     if history.was_exported(doc['meta']['company'],doc['meta']['invoice'],
-                                            doc['details'].get('purchase_date','')):
+                                            result['purchaseDate']):
                         if self.headers.get('X-BillFlow-Duplicate')!='confirm':
                             return self.reply(422,{'needsDuplicateConfirmation':True,
                                 'error':'This supplier invoice was already exported in this financial year. Confirm to export it again.'})
